@@ -90,7 +90,7 @@ func parseReader(r io.Reader, fallbackID string) (archive.Conversation, []string
 		messages = append(messages, message)
 	}
 	if len(messages) == 0 {
-		return archive.Conversation{}, nil, fmt.Errorf("OpenClaw JSONL contains no importable messages")
+		return archive.Conversation{}, nil, fmt.Errorf("OpenClaw JSONL contains no importable messages: %w", archive.ErrNoImportable)
 	}
 	if skippedNoText > 0 {
 		warnings = append(warnings, fmt.Sprintf("skipped %d OpenClaw messages without visible text", skippedNoText))

@@ -105,7 +105,7 @@ func streamStore(path string, emit archive.ConversationEmitter) (archive.ParsedS
 		conversations = append(conversations, parsedConversation{Conversation: conversation, Warnings: sessionWarnings})
 	}
 	if len(conversations) == 0 {
-		return archive.ParsedSource{}, fmt.Errorf("Hermes session store contains no importable messages")
+		return archive.ParsedSource{}, fmt.Errorf("Hermes session store contains no importable messages: %w", archive.ErrNoImportable)
 	}
 	for i, conversation := range conversations {
 		warnings := conversation.Warnings
@@ -303,7 +303,7 @@ func parseJSONData(data []byte, fallbackID string) (archive.Conversation, []stri
 		}
 	}
 	if len(rawMessages) == 0 {
-		return archive.Conversation{}, nil, fmt.Errorf("Hermes session JSON contains no importable messages")
+		return archive.Conversation{}, nil, fmt.Errorf("Hermes session JSON contains no importable messages: %w", archive.ErrNoImportable)
 	}
 	rawID := stringFieldAny(object, "session_id", "sessionId")
 	if rawID == "" {
@@ -323,7 +323,7 @@ func parseJSONData(data []byte, fallbackID string) (archive.Conversation, []stri
 		messages = append(messages, message)
 	}
 	if len(messages) == 0 {
-		return archive.Conversation{}, nil, fmt.Errorf("Hermes session JSON contains no importable messages")
+		return archive.Conversation{}, nil, fmt.Errorf("Hermes session JSON contains no importable messages: %w", archive.ErrNoImportable)
 	}
 	conversationID := Provider + ":" + rawID
 	for i := range messages {
@@ -436,7 +436,7 @@ func parseJSONLReader(r io.Reader, fallbackID string) (archive.Conversation, []s
 		}
 	}
 	if len(messages) == 0 {
-		return archive.Conversation{}, nil, fmt.Errorf("Hermes JSONL contains no importable messages")
+		return archive.Conversation{}, nil, fmt.Errorf("Hermes JSONL contains no importable messages: %w", archive.ErrNoImportable)
 	}
 	conversationID := Provider + ":" + rawID
 	for i := range messages {
