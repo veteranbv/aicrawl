@@ -12,6 +12,7 @@ import (
 
 	"github.com/openclaw/aicrawl/internal/archive"
 	"github.com/openclaw/aicrawl/internal/ingest/jsonstream"
+	"github.com/openclaw/aicrawl/internal/ingest/localtext"
 	"github.com/openclaw/aicrawl/internal/security"
 	"github.com/openclaw/aicrawl/internal/textnorm"
 	"github.com/openclaw/aicrawl/internal/timefmt"
@@ -199,7 +200,7 @@ func parseConversation(raw json.RawMessage, index int) (archive.Conversation, []
 	if err := json.Unmarshal(raw, &object); err != nil {
 		return archive.Conversation{}, nil, fmt.Errorf("parse claude conversation %d: %w", index, err)
 	}
-	rawID := stringField(object, "uuid")
+	rawID := localtext.StringField(object, "uuid")
 	if rawID == "" {
 		return archive.Conversation{}, nil, fmt.Errorf("claude conversation %d is missing required uuid", index)
 	}
@@ -211,7 +212,7 @@ func parseConversation(raw json.RawMessage, index int) (archive.Conversation, []
 		ID:         conversationID,
 		Provider:   "claude",
 		RawID:      rawID,
-		Title:      stringField(object, "name"),
+		Title:      localtext.StringField(object, "name"),
 		CreatedAt:  createdAt,
 		UpdatedAt:  updatedAt,
 		RawPayload: raw,
@@ -219,7 +220,7 @@ func parseConversation(raw json.RawMessage, index int) (archive.Conversation, []
 	var rawMessages []json.RawMessage
 	if rawField, ok := object["chat_messages"]; ok {
 		if err := json.Unmarshal(rawField, &rawMessages); err != nil {
-			return archive.Conversation{}, nil, fmt.Errorf("claude conversation %s has invalid chat_messages: %w", redactID(rawID), err)
+			return archive.Conversation{}, nil, fmt.Errorf("claude conversation %s has invalid chat_messages: %w", localtext.RedactID(rawID), err)
 		}
 	}
 	for i, rawMessage := range rawMessages {
@@ -237,14 +238,14 @@ func parseConversation(raw json.RawMessage, index int) (archive.Conversation, []
 func parseMessage(raw json.RawMessage, conversationID, conversationRawID string, index int) (archive.Message, []archive.Attachment, []string, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &object); err != nil {
-		return archive.Message{}, nil, nil, fmt.Errorf("parse claude message %d in conversation %s: %w", index, redactID(conversationRawID), err)
+		return archive.Message{}, nil, nil, fmt.Errorf("parse claude message %d in conversation %s: %w", index, localtext.RedactID(conversationRawID), err)
 	}
-	rawID := stringField(object, "uuid")
+	rawID := localtext.StringField(object, "uuid")
 	if rawID == "" {
-		return archive.Message{}, nil, nil, fmt.Errorf("claude message %d in conversation %s is missing required uuid", index, redactID(conversationRawID))
+		return archive.Message{}, nil, nil, fmt.Errorf("claude message %d in conversation %s is missing required uuid", index, localtext.RedactID(conversationRawID))
 	}
 	warnings := []string{}
-	sender := stringField(object, "sender")
+	sender := localtext.StringField(object, "sender")
 	role := "unknown"
 	switch sender {
 	case "human":
@@ -254,7 +255,7 @@ func parseMessage(raw json.RawMessage, conversationID, conversationRawID string,
 	case "":
 		role = "unknown"
 	default:
-		warnings = append(warnings, "unknown claude sender for message "+redactID(rawID))
+		warnings = append(warnings, "unknown claude sender for message "+localtext.RedactID(rawID))
 	}
 	messageID := "claude:" + conversationRawID + ":" + rawID
 	message := archive.Message{
@@ -297,9 +298,9 @@ func parseAttachmentArray(object map[string]json.RawMessage, field, conversation
 			ConversationID: conversationID,
 			MessageID:      messageID,
 			Kind:           field,
-			Filename:       firstStringField(attachmentObject, "file_name", "filename", "name"),
-			MimeType:       firstStringField(attachmentObject, "mime_type", "content_type"),
-			Text:           firstStringField(attachmentObject, "text", "extracted_content"),
+			Filename:       localtext.FirstString(attachmentObject, "file_name", "filename", "name"),
+			MimeType:       localtext.FirstString(attachmentObject, "mime_type", "content_type"),
+			Text:           localtext.FirstString(attachmentObject, "text", "extracted_content"),
 			RawPayload:     raw,
 		})
 	}
@@ -308,7 +309,7 @@ func parseAttachmentArray(object map[string]json.RawMessage, field, conversation
 
 func extractClaudeText(object map[string]json.RawMessage) string {
 	parts := []string{}
-	if text := stringField(object, "text"); text != "" {
+	if text := localtext.StringField(object, "text"); text != "" {
 		parts = append(parts, text)
 	}
 	if raw, ok := object["content"]; ok {
@@ -346,7 +347,7 @@ func extractText(raw json.RawMessage) []string {
 }
 
 func parseClaudeTime(object map[string]json.RawMessage, field, rawID string, warnings *[]string) string {
-	value := stringField(object, field)
+	value := localtext.StringField(object, field)
 	if strings.TrimSpace(value) == "" {
 		return ""
 	}
@@ -355,34 +356,6 @@ func parseClaudeTime(object map[string]json.RawMessage, field, rawID string, war
 			return timefmt.FormatUTC(parsed)
 		}
 	}
-	*warnings = append(*warnings, "malformed claude timestamp "+field+" for "+redactID(rawID))
+	*warnings = append(*warnings, "malformed claude timestamp "+field+" for "+localtext.RedactID(rawID))
 	return ""
-}
-
-func stringField(object map[string]json.RawMessage, key string) string {
-	raw, ok := object[key]
-	if !ok || string(raw) == "null" {
-		return ""
-	}
-	var value string
-	if err := json.Unmarshal(raw, &value); err == nil {
-		return value
-	}
-	return ""
-}
-
-func firstStringField(object map[string]json.RawMessage, keys ...string) string {
-	for _, key := range keys {
-		if value := stringField(object, key); value != "" {
-			return value
-		}
-	}
-	return ""
-}
-
-func redactID(id string) string {
-	if len(id) <= 12 {
-		return id
-	}
-	return id[:8] + "..."
 }

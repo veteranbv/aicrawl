@@ -15,6 +15,7 @@ import (
 
 	"github.com/openclaw/aicrawl/internal/archive"
 	"github.com/openclaw/aicrawl/internal/ingest/jsonstream"
+	"github.com/openclaw/aicrawl/internal/ingest/localtext"
 	"github.com/openclaw/aicrawl/internal/security"
 	"github.com/openclaw/aicrawl/internal/textnorm"
 	"github.com/openclaw/aicrawl/internal/timefmt"
@@ -209,26 +210,26 @@ func parseConversation(raw json.RawMessage, index int) (archive.Conversation, []
 		return archive.Conversation{}, nil, fmt.Errorf("parse chatgpt conversation %d: %w", index, err)
 	}
 	warnings := []string{}
-	rawID := firstStringField(object, "id", "conversation_id", "uuid")
+	rawID := localtext.FirstString(object, "id", "conversation_id", "uuid")
 	if rawID == "" {
 		rawID = deterministicRawFallback("conversation", raw)
-		warnings = append(warnings, "missing chatgpt conversation id, used content hash fallback "+redactID(rawID))
+		warnings = append(warnings, "missing chatgpt conversation id, used content hash fallback "+localtext.RedactID(rawID))
 	}
 	conversationID := "chatgpt:" + rawID
 	conversation := archive.Conversation{
 		ID:            conversationID,
 		Provider:      "chatgpt",
 		RawID:         rawID,
-		Title:         stringField(object, "title"),
+		Title:         localtext.StringField(object, "title"),
 		CreatedAt:     parseTimestamp(object, "create_time", rawID, &warnings),
 		UpdatedAt:     parseTimestamp(object, "update_time", rawID, &warnings),
-		CurrentNodeID: stringField(object, "current_node"),
+		CurrentNodeID: localtext.StringField(object, "current_node"),
 		RawPayload:    raw,
 	}
 	var mapping map[string]json.RawMessage
 	if rawMapping, ok := object["mapping"]; ok {
 		if err := json.Unmarshal(rawMapping, &mapping); err != nil {
-			return archive.Conversation{}, nil, fmt.Errorf("chatgpt conversation %s has invalid mapping: %w", redactID(rawID), err)
+			return archive.Conversation{}, nil, fmt.Errorf("chatgpt conversation %s has invalid mapping: %w", localtext.RedactID(rawID), err)
 		}
 	} else {
 		return archive.Conversation{}, nil, ErrNotChatGPT
@@ -305,23 +306,23 @@ func parseConversation(raw json.RawMessage, index int) (archive.Conversation, []
 func parseNode(raw json.RawMessage, key, conversationID, conversationRawID string) (nodeRecord, []string, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &object); err != nil {
-		return nodeRecord{}, nil, fmt.Errorf("parse chatgpt mapping node %s: %w", redactID(key), err)
+		return nodeRecord{}, nil, fmt.Errorf("parse chatgpt mapping node %s: %w", localtext.RedactID(key), err)
 	}
 	warnings := []string{}
-	embeddedID := stringField(object, "id")
+	embeddedID := localtext.StringField(object, "id")
 	rawID := key
 	if rawID == "" && embeddedID != "" {
 		rawID = embeddedID
 	}
 	if rawID == "" {
 		rawID = deterministicRawFallback("node", raw)
-		warnings = append(warnings, "missing chatgpt node id, used content hash fallback "+redactID(rawID))
+		warnings = append(warnings, "missing chatgpt node id, used content hash fallback "+localtext.RedactID(rawID))
 	} else if embeddedID != "" && embeddedID != rawID {
-		warnings = append(warnings, "chatgpt mapping key differs from embedded node id, used mapping key "+redactID(rawID))
+		warnings = append(warnings, "chatgpt mapping key differs from embedded node id, used mapping key "+localtext.RedactID(rawID))
 	}
 	record := nodeRecord{
 		rawID:       rawID,
-		parentRawID: stringField(object, "parent"),
+		parentRawID: localtext.StringField(object, "parent"),
 		role:        "unknown",
 		rawPayload:  raw,
 	}
@@ -331,7 +332,7 @@ func parseNode(raw json.RawMessage, key, conversationID, conversationRawID strin
 	if rawMessage, ok := object["message"]; ok && string(rawMessage) != "null" {
 		var message map[string]json.RawMessage
 		if err := json.Unmarshal(rawMessage, &message); err != nil {
-			return nodeRecord{}, nil, fmt.Errorf("parse chatgpt message %s: %w", redactID(rawID), err)
+			return nodeRecord{}, nil, fmt.Errorf("parse chatgpt message %s: %w", localtext.RedactID(rawID), err)
 		}
 		record.role = messageRole(message)
 		record.createdAt = parseTimestamp(message, "create_time", rawID, &warnings)
@@ -355,15 +356,15 @@ func deriveCurrentPath(current string, parentByNode map[string]string, knownNode
 	}
 	warnings := []string{}
 	if !knownNodes[current] {
-		return path, false, []string{"chatgpt current_node is missing from mapping: " + redactID(current)}
+		return path, false, []string{"chatgpt current_node is missing from mapping: " + localtext.RedactID(current)}
 	}
 	seen := map[string]bool{}
 	for node := current; node != ""; node = parentByNode[node] {
 		if seen[node] {
-			return map[string]bool{}, false, []string{"cycle detected while deriving chatgpt current path at " + redactID(node)}
+			return map[string]bool{}, false, []string{"cycle detected while deriving chatgpt current path at " + localtext.RedactID(node)}
 		}
 		if !knownNodes[node] {
-			return map[string]bool{}, false, []string{"chatgpt current path references missing node: " + redactID(node)}
+			return map[string]bool{}, false, []string{"chatgpt current path references missing node: " + localtext.RedactID(node)}
 		}
 		seen[node] = true
 		path[node] = true
@@ -412,7 +413,7 @@ func messageRole(message map[string]json.RawMessage) string {
 	if rawAuthor, ok := message["author"]; ok {
 		_ = json.Unmarshal(rawAuthor, &author)
 	}
-	role := stringField(author, "role")
+	role := localtext.StringField(author, "role")
 	if role == "" {
 		return "unknown"
 	}
@@ -458,9 +459,9 @@ func parseTimestamp(object map[string]json.RawMessage, field, rawID string, warn
 		sec, frac := math.Modf(number)
 		return timefmt.FormatUTC(time.Unix(int64(sec), int64(frac*1e9)))
 	}
-	value := stringField(object, field)
+	value := localtext.StringField(object, field)
 	if value == "" {
-		*warnings = append(*warnings, "malformed chatgpt timestamp "+field+" for "+redactID(rawID))
+		*warnings = append(*warnings, "malformed chatgpt timestamp "+field+" for "+localtext.RedactID(rawID))
 		return ""
 	}
 	if parsedNumber, err := strconv.ParseFloat(value, 64); err == nil {
@@ -472,42 +473,11 @@ func parseTimestamp(object map[string]json.RawMessage, field, rawID string, warn
 			return timefmt.FormatUTC(parsed)
 		}
 	}
-	*warnings = append(*warnings, "malformed chatgpt timestamp "+field+" for "+redactID(rawID))
-	return ""
-}
-
-func stringField(object map[string]json.RawMessage, key string) string {
-	if object == nil {
-		return ""
-	}
-	raw, ok := object[key]
-	if !ok || string(raw) == "null" {
-		return ""
-	}
-	var value string
-	if err := json.Unmarshal(raw, &value); err == nil {
-		return value
-	}
-	return ""
-}
-
-func firstStringField(object map[string]json.RawMessage, keys ...string) string {
-	for _, key := range keys {
-		if value := stringField(object, key); value != "" {
-			return value
-		}
-	}
+	*warnings = append(*warnings, "malformed chatgpt timestamp "+field+" for "+localtext.RedactID(rawID))
 	return ""
 }
 
 func deterministicRawFallback(scope string, raw json.RawMessage) string {
 	sum := sha256.Sum256(append([]byte(scope+"\x00"), raw...))
 	return "hash-" + fmt.Sprintf("%x", sum[:16])
-}
-
-func redactID(id string) string {
-	if len(id) <= 12 {
-		return id
-	}
-	return id[:8] + "..."
 }

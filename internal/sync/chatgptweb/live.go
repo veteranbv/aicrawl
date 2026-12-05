@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/openclaw/aicrawl/internal/ingest/localtext"
 	"github.com/openclaw/aicrawl/internal/timefmt"
 )
 
@@ -294,7 +295,7 @@ func extractConversationIDs(data []byte, arrayKeys ...string) ([]string, error) 
 			continue
 		}
 		for _, key := range []string{"id", "uuid", "conversation_id"} {
-			if id := stringField(object, key); id != "" {
+			if id := localtext.StringField(object, key); id != "" {
 				ids = append(ids, id)
 				break
 			}
@@ -322,7 +323,7 @@ func extractConversationItems(data []byte, timestampKeys []string, arrayKeys ...
 		}
 		item := conversationListItem{UpdatedAt: timestampField(object, timestampKeys)}
 		for _, key := range []string{"id", "uuid", "conversation_id"} {
-			if id := stringField(object, key); id != "" {
+			if id := localtext.StringField(object, key); id != "" {
 				item.ID = id
 				break
 			}
@@ -424,18 +425,6 @@ func unwrapConversation(data []byte, requiredKey string) (json.RawMessage, error
 		}
 	}
 	return nil, fmt.Errorf("detail payload is missing %q", requiredKey)
-}
-
-func stringField(object map[string]json.RawMessage, key string) string {
-	raw, ok := object[key]
-	if !ok {
-		return ""
-	}
-	var value string
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return ""
-	}
-	return value
 }
 
 func marshalRawArray(items []json.RawMessage) []byte {

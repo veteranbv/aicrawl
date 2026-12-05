@@ -305,7 +305,7 @@ func parseJSONData(data []byte, fallbackID string) (archive.Conversation, []stri
 	if len(rawMessages) == 0 {
 		return archive.Conversation{}, nil, fmt.Errorf("Hermes session JSON contains no importable messages")
 	}
-	rawID := stringFieldAny(object, "session_id", "sessionId")
+	rawID := localtext.FirstString(object, "session_id", "sessionId")
 	if rawID == "" {
 		rawID = strings.TrimSuffix(fallbackID, filepath.Ext(fallbackID))
 	}
@@ -413,7 +413,7 @@ func parseJSONLReader(r io.Reader, fallbackID string) (archive.Conversation, []s
 		if platform == "" {
 			platform = localtext.StringField(object, "platform")
 		}
-		if nextRawID := stringFieldAny(object, "session_id", "sessionId"); nextRawID != "" {
+		if nextRawID := localtext.FirstString(object, "session_id", "sessionId"); nextRawID != "" {
 			rawID = nextRawID
 		}
 		if len(rawConversation) == 0 && !hasContentField(object) {
@@ -494,15 +494,6 @@ func parseJSONLMessage(object map[string]json.RawMessage, sessionID string, line
 func hasContentField(object map[string]json.RawMessage) bool {
 	_, ok := object["content"]
 	return ok
-}
-
-func stringFieldAny(object map[string]json.RawMessage, keys ...string) string {
-	for _, key := range keys {
-		if value := localtext.StringField(object, key); value != "" {
-			return value
-		}
-	}
-	return ""
 }
 
 func senderName(role string, object map[string]json.RawMessage) string {

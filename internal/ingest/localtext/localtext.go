@@ -20,6 +20,15 @@ func StringField(object map[string]json.RawMessage, key string) string {
 	return ""
 }
 
+func FirstString(object map[string]json.RawMessage, keys ...string) string {
+	for _, key := range keys {
+		if value := StringField(object, key); value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
 func TimeField(object map[string]json.RawMessage, key string) string {
 	value := StringField(object, key)
 	if strings.TrimSpace(value) == "" {
