@@ -84,6 +84,36 @@ type Counts struct {
 	Attachments   int64 `json:"attachments"`
 }
 
+type SyncState struct {
+	SourceKind        string `json:"source_kind"`
+	LastImportID      string `json:"last_import_id,omitempty"`
+	LastImportAt      string `json:"last_import_at,omitempty"`
+	LastCheckedAt     string `json:"last_checked_at,omitempty"`
+	CursorKind        string `json:"cursor_kind,omitempty"`
+	CursorValue       string `json:"cursor_value,omitempty"`
+	CursorAt          string `json:"cursor_at,omitempty"`
+	CandidateCount    int64  `json:"candidate_count,omitempty"`
+	ConversationCount int64  `json:"conversation_count"`
+	MessageCount      int64  `json:"message_count"`
+	UpdatedAt         string `json:"updated_at"`
+}
+
+type SyncCursor struct {
+	Kind           string
+	Value          string
+	At             string
+	CandidateCount int64
+}
+
+type ConversationSyncStatus struct {
+	SourceKind     string `json:"source_kind"`
+	Provider       string `json:"provider"`
+	RawID          string `json:"raw_id"`
+	ConversationID string `json:"conversation_id"`
+	Status         string `json:"status"`
+	HTTPStatus     int    `json:"http_status,omitempty"`
+}
+
 type ConversationRow struct {
 	ID           string `json:"id"`
 	Provider     string `json:"provider"`

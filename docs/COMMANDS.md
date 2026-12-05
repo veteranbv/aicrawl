@@ -3,7 +3,7 @@
 This reference matches the `aicrawl --help` command surface for v0.1.
 
 ```text
-aicrawl archives official Claude and ChatGPT conversation exports locally.
+aicrawl archives AI conversation sources locally.
 
 Usage:
   aicrawl version
@@ -11,12 +11,17 @@ Usage:
   aicrawl doctor [--json]
   aicrawl metadata [--json]
   aicrawl status [--json]
-  aicrawl import <zip-or-json> [--provider claude|chatgpt|auto]
-  aicrawl conversations [--provider claude|chatgpt|all] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--limit 50]
+  aicrawl import <zip-json-jsonl-db-or-dir> [--provider claude|chatgpt|openclaw|codex|gemini|claude-code|cursor|hermes|auto] [--dry-run] [--json]
+  aicrawl reconcile <official-export-zip-or-json> [--provider claude|chatgpt|auto] [--json]
+  aicrawl sync web --provider chatgpt|claude [--source <json-or-zip>] [--profile <dir> | --cdp-url <url>] [--browser <path>] [--remote-debugging-port 0] [--capture <network.json>] [--chatgpt-app-cache <dir>] [--max-conversations 50] [--dry-run] [--json]
+  aicrawl schedule launchd --provider chatgpt|claude [--cdp-url <url> | --profile <dir>] [--browser <path>] [--remote-debugging-port 0] [--chatgpt-app-cache <dir>] [--interval-minutes 15] [--max-conversations 50] [--out <plist>] [--json]
+  aicrawl schedule launchd --provider openclaw|codex|gemini|claude-code|cursor|hermes --import-path <path> [--interval-minutes 15] [--out <plist>] [--json]
+  aicrawl schedule launchd --local-defaults [--interval-minutes 15] [--json]
+  aicrawl conversations [--provider claude|chatgpt|openclaw|codex|gemini|claude-code|cursor|hermes|all] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--limit 50]
   aicrawl messages --conversation <id> [--path current|all] [--around <message-id>] [--context 5 | --before N --after N]
-  aicrawl search <query> [--group messages|conversations] [--provider claude|chatgpt|all] [--scope visible|transcript|attachments|internal|all] [--role user|assistant|system|developer|tool|attachment|unknown|all] [--path current|all] [--sort relevance|recent] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--limit 25]
+  aicrawl search <query> [--group messages|conversations] [--provider claude|chatgpt|openclaw|codex|gemini|claude-code|cursor|hermes|all] [--scope visible|transcript|attachments|internal|all] [--role user|assistant|system|developer|tool|attachment|unknown|all] [--path current|all] [--sort relevance|recent] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--limit 25]
   aicrawl sql <readonly-sql> [--json]
-  aicrawl export markdown --out <dir> [--provider claude|chatgpt|all] [--conversation <id>] [--query <query>] [--scope visible|transcript|attachments|internal|all] [--role user|assistant|system|developer|tool|attachment|unknown|all] [--path current|all] [--sort relevance|recent] [--since YYYY-MM-DD] [--until YYYY-MM-DD]
+  aicrawl export markdown --out <dir> [--provider claude|chatgpt|openclaw|codex|gemini|claude-code|cursor|hermes|all] [--conversation <id>] [--query <query>] [--scope visible|transcript|attachments|internal|all] [--role user|assistant|system|developer|tool|attachment|unknown|all] [--path current|all] [--sort relevance|recent] [--since YYYY-MM-DD] [--until YYYY-MM-DD]
   aicrawl crawlbar manifest [--out ~/.crawlbar/apps/aicrawl.json]
 
 Global options:
@@ -65,6 +70,8 @@ aicrawl status
 aicrawl status --json
 ```
 
+JSON output includes a `web_sync` array for `chatgpt_web` and `claude_web` with freshness state, last import timestamp, last checked timestamp, synced conversation/message counts, candidate count, and cursor metadata. It also includes `local_sources` for OpenClaw, Codex, Gemini, Claude Code/Claude desktop local-agent, Cursor, and Hermes imports, with `seen` or `never_imported` state plus last import counts and source-hash cursor metadata when available. This lets operators see stale or never-run sync/import sources from the normal status surface without running provider-specific dry-runs.
+
 ## `doctor`
 
 Checks config presence, CrawlBar manifest presence, database readability, schema version, and FTS availability. This command is read-only.
@@ -76,15 +83,127 @@ aicrawl doctor --json
 
 ## `import`
 
-Imports one local official export ZIP or JSON file.
+Imports one local source ZIP, JSON, JSONL, Cursor `store.db` or `state.vscdb` file, Hermes `state.db` file, or local transcript directory.
 
 ```bash
+aicrawl import ./chatgpt-export.zip --dry-run --json
 aicrawl import ./claude-export.zip --provider claude
 aicrawl import ./chatgpt-export.zip --provider chatgpt
+aicrawl import ./openclaw-session.jsonl --provider openclaw
+aicrawl import ./codex-session.jsonl --provider codex
+aicrawl import ./gemini-session.json --provider gemini
+aicrawl import ./claude-code-session.jsonl --provider claude-code
+aicrawl import ./store.db --provider cursor
+aicrawl import "$HOME/Library/Application Support/Cursor" --provider cursor --dry-run --json
+aicrawl import ~/.hermes/state.db --provider hermes
+aicrawl import ~/.hermes --provider hermes --dry-run --json
+aicrawl import ~/.codex/sessions --provider codex --dry-run --json
+aicrawl import ~/.claude/projects --provider claude-code --json
+aicrawl import "$HOME/Library/Application Support/Claude" --provider claude-code --dry-run --json
 aicrawl import ./export.zip --provider auto
 ```
 
-Provider defaults to auto-detection when omitted or set to `auto`. Imports are idempotent by source kind, provider, and source hash. Text output includes a reminder that source exports still contain private data.
+Provider defaults to official Claude/ChatGPT export auto-detection when omitted or set to `auto`. Local agent transcript providers must be selected explicitly. OpenClaw imports preserve visible message text and, when present, Discord/Telegram-style `sourceChannel` and sender metadata in conversation titles and message sender columns. Claude Code imports keep visible user/assistant text and skip control events, thinking blocks, tool calls, and tool results. The same importer can scan `~/.claude/projects` for CLI sessions or `~/Library/Application Support/Claude` for Claude desktop/local-agent sessions that embed Claude Code-style transcript JSONL files. Cursor imports open `store.db` or installed `state.vscdb` read-only, use available meta identity/title or the workspace-state directory name, order visible message blobs by SQLite `rowid`, and skip non-message blobs, tool calls, and tool results. Hermes imports open `state.db` read-only when present, preserve session source/title/model metadata in raw payloads, and index visible `user`, `assistant`, `system`, `developer`, and `tool` content while skipping `session_meta` and empty/internal records. Imports are idempotent by source kind, provider, and source hash. Text output includes a reminder that source files still contain private data.
+
+When `<path>` is a directory, `--provider` must be one of `openclaw`, `codex`, `gemini`, `claude-code`, `cursor`, or `hermes`. Directory import recursively discovers provider-shaped sources: OpenClaw/Codex/Claude Code `*.jsonl`, Gemini session-shaped `*.json`, Cursor `store.db` or `state.vscdb`, and Hermes `state.db`, `*.jsonl`, or `session_*.json`. For a Hermes root directory containing `state.db`, directory import uses that store as the canonical source and does not also import sidecar session files beneath it. JSON output is an aggregate report with source counts, imported/already-imported source counts, conversation/message/attachment totals, and parser warnings. It does not include full source paths or message text.
+
+With `--dry-run`, import parses the source and reports candidate counts without opening, creating, or writing the archive. JSON output includes provider, source kind, conversation count, message count, attachment count, skipped source count for directory imports, and parser warnings capped at 100 entries plus a truncation summary. It does not include message bodies or full source paths.
+
+## `reconcile`
+
+Compares an official Claude or ChatGPT export against an existing local archive without writing to the archive.
+
+```bash
+aicrawl reconcile ./chatgpt-export.zip --provider chatgpt --json
+aicrawl reconcile ./claude-export.zip --provider claude
+aicrawl reconcile ./export.zip --provider auto --json
+```
+
+The report includes source conversation/message counts, archived conversation/message counts, missing counts, divergent message projection counts, parser warnings, and a next step when backfill or refresh is needed. If rows are missing or divergent, run `aicrawl import` with the same official export to backfill or refresh through the normal idempotent import path. Reconciliation compares normalized stored message text and never emits message bodies.
+
+## `sync web`
+
+Runs browser-profile preflight, optional redacted endpoint-contract discovery, captured payload import, or live CDP page-context fetch for ChatGPT or Claude web data.
+
+```bash
+aicrawl sync web --provider chatgpt --dry-run --json
+aicrawl sync web --provider chatgpt --source ./chatgpt-web-conversation.json
+aicrawl sync web --provider claude --source ./claude-web-conversation.json --json
+aicrawl sync web --provider chatgpt --cdp-url http://127.0.0.1:9222 --max-conversations 50 --json
+aicrawl sync web --provider chatgpt --cdp-url http://127.0.0.1:9222 --chatgpt-app-cache "$HOME/Library/Application Support/com.openai.chat" --max-conversations 50 --json
+aicrawl sync web --provider chatgpt --profile ~/.cache/aicrawl/browser-profiles/chatgpt --max-conversations 50 --json
+aicrawl sync web --provider claude --profile ~/.cache/aicrawl/browser-profiles/claude --dry-run
+aicrawl sync web --provider chatgpt --cdp-url http://127.0.0.1:9222 --capture ./chatgpt-network.json --dry-run --json
+```
+
+With `--source`, the command imports captured provider conversation detail payloads into the local archive using source kinds `chatgpt_web` or `claude_web`. Imports are idempotent by source kind, provider, and source hash.
+
+With `--cdp-url` and no `--source`, non-dry-run mode attaches to an already running browser's Chrome DevTools endpoint, finds or opens a provider page target, and runs same-origin `fetch()` calls from that page context. Authentication stays inside the browser profile. The fetched detail batch is written to a private temporary cache file, imported through the normal archive path, then removed. When the provider list/detail payloads expose update timestamps, live sync records a `provider_updated_at` cursor and later runs skip older list candidates. A no-change live sync updates `last_checked_at` and exits successfully without fetching detail payloads or writing archive rows.
+
+With `--chatgpt-app-cache <dir>`, ChatGPT live sync discovers conversation IDs from native ChatGPT macOS app cache files named `conversations-v3-*/*.data` and fetches those exact details through the attached or launched authenticated ChatGPT web page. This is useful when the native app has local conversation IDs that may not fit inside a small recent-list window. The scanner reads filenames and modification times only; it does not read, decode, print, or import opaque `.data` cache bodies. This option is ChatGPT-only and cannot be combined with `--source`.
+
+Individual conversation detail responses that return 403, 404, or 410 are skipped so one deleted, archived, or inaccessible provider conversation does not block the rest of the batch. These observations are recorded in `conversation_sync_status` with `status = inaccessible` and the HTTP status; existing archived rows are not deleted. Successful imports record the conversation status as `seen`.
+
+With `--profile` and no `--cdp-url`, non-dry-run mode launches Chrome/Chromium/Microsoft Edge with a dedicated `--user-data-dir`, local remote debugging bound to `127.0.0.1`, and the provider home page. Chrome's ephemeral `--remote-debugging-port=0` behavior is the default; pass `--remote-debugging-port <port>` only when you need a stable local port. If the profile is new, the command reports `login_required`, leaves the archive untouched, and tells you to log in normally before rerunning sync. Pass `--browser <path>` or set `AICRAWL_BROWSER` when the browser executable is not in a common location.
+
+`--max-conversations` bounds live web sync to the most recent list/detail records fetched in one run. It defaults to `50`.
+
+With `--dry-run`, the command does not write the archive. It reports:
+
+- `auth_state`: whether a dedicated browser profile exists, a CDP target is configured, or login is still required.
+- `endpoint_contract_state`: `matched`, `partial`, `stale`, `missing`, `empty`, or `not_checked` for a redacted network capture.
+- `source`: candidate conversation, message, attachment, and warning counts. With `--source`, `source.kind` is `captured_payload` and counts parsed detail payloads. With `--chatgpt-app-cache`, `source.kind` is `chatgpt_app_cache_ids` and counts filename-derived conversation IDs without reading cache bodies or fetching detail payloads. With `--cdp-url`, no `--source`, and an already open provider page target, `source.kind` is `live_list` and counts list-only candidate conversations without fetching detail payloads. If the CDP endpoint is reachable but candidate inspection cannot attach to a provider page, dry-run still returns a report with `source.kind` as `live_list_unavailable` and a warning.
+- `freshness`: whether the archive has seen `chatgpt_web` or `claude_web` sync rows.
+
+`--capture` accepts a JSON browser network export or similar structured event dump. Only request URLs, methods, and status codes are inspected. Query strings, fragments, headers, cookies, and bearer tokens are not emitted in the report. In non-dry-run mode, a non-matched capture blocks before archive writes with a stable error prefix such as `contract_stale`, `contract_partial`, `contract_missing`, or `contract_empty`.
+
+Without `--source`, non-dry-run `sync web` uses `--cdp-url` when provided; otherwise it launches the dedicated provider profile and discovers the local CDP endpoint from Chrome's `DevToolsActivePort` file. It does not read browser cookies, tokens, headers, or session storage.
+
+Dry-run with `--cdp-url` still attaches to the provider browser page, but it only fetches the list endpoints needed to count candidates. It does not open a provider tab, fetch conversation details, write temporary payload files, or create/write the archive. If an archive already exists, dry-run may open it read-only to report freshness.
+
+## `schedule launchd`
+
+Writes a macOS LaunchAgent plist for recurring bounded web sync. The command does not load or start the agent.
+
+```bash
+aicrawl schedule launchd --provider chatgpt --cdp-url http://127.0.0.1:9222 --interval-minutes 15
+aicrawl schedule launchd --provider chatgpt --cdp-url http://127.0.0.1:9222 --chatgpt-app-cache "$HOME/Library/Application Support/com.openai.chat" --interval-minutes 15
+aicrawl schedule launchd --provider chatgpt --profile ~/.cache/aicrawl/browser-profiles/chatgpt --interval-minutes 15
+aicrawl schedule launchd --provider claude --cdp-url http://127.0.0.1:9222 --max-conversations 25 --out ~/Library/LaunchAgents/com.openclaw.aicrawl.sync.claude.plist --json
+aicrawl schedule launchd --provider codex --import-path ~/.codex/sessions --interval-minutes 5
+aicrawl schedule launchd --provider claude-code --import-path "$HOME/Library/Application Support/Claude" --interval-minutes 5
+aicrawl schedule launchd --local-defaults --interval-minutes 5 --json
+```
+
+The generated plist runs one of these shapes:
+
+```bash
+aicrawl sync web --provider <provider> --cdp-url <url> --max-conversations <n> --json
+aicrawl sync web --provider <provider> --profile <dir> --max-conversations <n> --json
+aicrawl import <path> --provider <provider> --json
+```
+
+For ChatGPT, the generated web-sync plist can include `--chatgpt-app-cache <dir>` so recurring sync discovers native macOS app cache conversation IDs before fetching details through the authenticated web page. It stores the CDP URL or profile path and normal command arguments, but no cookies, bearer tokens, session headers, or browser storage. For `--profile`, the first run may open the browser and require a normal interactive login.
+
+With `--import-path`, the generated plist runs recurring local imports for explicit providers such as `openclaw`, `codex`, `gemini`, `claude-code`, `cursor`, or `hermes`. Re-imports are idempotent by source kind, provider, and source hash, so frequent runs import new or changed local transcript files without duplicating older rows. `--import-path` cannot be combined with web-sync options such as `--cdp-url`, `--profile`, `--browser`, `--chatgpt-app-cache`, or `--max-conversations`.
+
+With `--local-defaults`, the command checks standard local roots and writes import LaunchAgents only for roots that currently exist:
+
+- `~/.openclaw/agents/main/sessions` as `openclaw`
+- `~/.codex/sessions` as `codex`
+- `~/.gemini` as `gemini`
+- `~/.claude/projects` as `claude-code`
+- `~/Library/Application Support/Claude` as `claude-code` with a distinct Claude desktop label
+- `~/Library/Application Support/Cursor` as `cursor`
+- `~/.hermes` as `hermes`
+
+JSON output includes generated `results` and skipped missing or unavailable roots. `--local-defaults` cannot be combined with per-provider, `--import-path`, web-sync, `--out`, or `--label` options.
+
+Then load the plist when ready:
+
+```bash
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.openclaw.aicrawl.sync.chatgpt.plist
+```
 
 ## `conversations`
 
@@ -93,6 +212,9 @@ Lists conversations in newest-first order.
 ```bash
 aicrawl conversations --limit 25
 aicrawl conversations --provider chatgpt --since 2026-01-01 --until 2026-06-01
+aicrawl conversations --provider codex --json
+aicrawl conversations --provider claude-code --json
+aicrawl conversations --provider cursor --json
 aicrawl conversations --json
 ```
 
@@ -127,6 +249,7 @@ Searches the FTS index.
 aicrawl search "known phrase"
 aicrawl search "known phrase" --group conversations --sort recent
 aicrawl search "known phrase" --provider claude --role user
+aicrawl search "known phrase" --provider openclaw
 aicrawl search "known phrase" --scope attachments
 aicrawl search "known phrase" --scope internal --path all
 aicrawl search "AND OR NOT NEAR *"

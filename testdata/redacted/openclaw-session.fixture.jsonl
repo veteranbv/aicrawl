@@ -1,0 +1,3 @@
+{"type":"session","version":1,"id":"openclaw-session-1","timestamp":"2025-10-09T08:53:20Z","cwd":"/private/workspace"}
+{"type":"message","id":"openclaw-user-1","parentId":"openclaw-session-1","timestamp":"2025-10-09T08:53:21Z","message":{"role":"user","timestamp":"2025-10-09T08:53:21Z","sourceChannel":"telegram","senderName":"Redacted User","senderUsername":"redacted_user","content":[{"type":"text","text":"openclaw jsonl fixture user phrase"}]}}
+{"type":"message","id":"openclaw-assistant-1","parentId":"openclaw-user-1","timestamp":"2025-10-09T08:53:22Z","message":{"role":"assistant","timestamp":"2025-10-09T08:53:22Z","content":[{"type":"text","text":"openclaw jsonl fixture assistant phrase"}]}}

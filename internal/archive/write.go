@@ -16,7 +16,7 @@ import (
 	"github.com/openclaw/aicrawl/internal/timefmt"
 )
 
-const privacyReminder = "Source export files contain private conversation data. aicrawl does not delete them after import."
+const privacyReminder = "Source files contain private conversation data. aicrawl does not delete them after import."
 
 type ConversationEmitter func(conversation Conversation, warnings []string) error
 
@@ -47,6 +47,7 @@ func (a *Archive) ImportParsed(ctx context.Context, sourcePath string, parsed Pa
 		stats.Messages += len(conversation.Messages)
 		stats.Attachments += len(conversation.Attachments)
 	}
+	stats.Warnings = limitImportWarnings(stats.Warnings)
 	err = a.store.WithTx(ctx, func(tx *sql.Tx) error {
 		existing, ok, err := completedImportStats(ctx, tx, importID)
 		if err != nil {
@@ -54,7 +55,10 @@ func (a *Archive) ImportParsed(ctx context.Context, sourcePath string, parsed Pa
 		}
 		if ok {
 			stats = existing
-			return markImportSeen(ctx, tx, importID, now)
+			if err := markImportSeen(ctx, tx, importID, now); err != nil {
+				return err
+			}
+			return upsertSyncState(ctx, tx, parsed.SourceKind, importID, now, stats.Conversations, stats.Messages, sourceHashCursor(sourceHash))
 		}
 		if err := upsertProvider(ctx, tx, parsed.Provider); err != nil {
 			return err
@@ -83,20 +87,11 @@ func (a *Archive) ImportParsed(ctx context.Context, sourcePath string, parsed Pa
 			}
 		}
 		for _, conversation := range parsed.Conversations {
-			if err := upsertConversation(ctx, tx, importID, now, conversation); err != nil {
+			if err := upsertConversation(ctx, tx, parsed.SourceKind, importID, now, conversation); err != nil {
 				return err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `insert into sync_state (
-			source_kind, last_import_id, last_import_at, conversation_count, message_count, updated_at
-		) values (?, ?, ?, ?, ?, ?)
-		on conflict(source_kind) do update set
-			last_import_id = excluded.last_import_id,
-			last_import_at = excluded.last_import_at,
-			conversation_count = excluded.conversation_count,
-			message_count = excluded.message_count,
-			updated_at = excluded.updated_at`,
-			parsed.SourceKind, importID, now, stats.Conversations, stats.Messages, now); err != nil {
+		if err := upsertSyncState(ctx, tx, parsed.SourceKind, importID, now, stats.Conversations, stats.Messages, sourceHashCursor(sourceHash)); err != nil {
 			return err
 		}
 		return nil
@@ -137,7 +132,10 @@ func (a *Archive) ImportStream(ctx context.Context, sourcePath, provider, source
 		}
 		if ok {
 			stats = existing
-			return markImportSeen(ctx, tx, importID, startedAt)
+			if err := markImportSeen(ctx, tx, importID, startedAt); err != nil {
+				return err
+			}
+			return upsertSyncState(ctx, tx, sourceKind, importID, startedAt, stats.Conversations, stats.Messages, sourceHashCursor(sourceHash))
 		}
 		if err := upsertProvider(ctx, tx, provider); err != nil {
 			return err
@@ -161,7 +159,7 @@ func (a *Archive) ImportStream(ctx context.Context, sourcePath, provider, source
 			stats.Messages += len(conversation.Messages)
 			stats.Attachments += len(conversation.Attachments)
 			stats.Warnings = append(stats.Warnings, warnings...)
-			if err := upsertConversation(ctx, tx, importID, startedAt, conversation); err != nil {
+			if err := upsertConversation(ctx, tx, sourceKind, importID, startedAt, conversation); err != nil {
 				return err
 			}
 			return nil
@@ -169,6 +167,7 @@ func (a *Archive) ImportStream(ctx context.Context, sourcePath, provider, source
 		if err := parse(emit); err != nil {
 			return err
 		}
+		stats.Warnings = limitImportWarnings(stats.Warnings)
 		completedAt := timefmt.FormatUTC(time.Now())
 		stats.CompletedAt = completedAt
 		for i, warning := range stats.Warnings {
@@ -187,16 +186,7 @@ func (a *Archive) ImportStream(ctx context.Context, sourcePath, provider, source
 			completedAt, stats.Conversations, stats.Messages, stats.Attachments, len(stats.Warnings), completedAt, importID); err != nil {
 			return fmt.Errorf("record import completion: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx, `insert into sync_state (
-			source_kind, last_import_id, last_import_at, conversation_count, message_count, updated_at
-		) values (?, ?, ?, ?, ?, ?)
-		on conflict(source_kind) do update set
-			last_import_id = excluded.last_import_id,
-			last_import_at = excluded.last_import_at,
-			conversation_count = excluded.conversation_count,
-			message_count = excluded.message_count,
-			updated_at = excluded.updated_at`,
-			sourceKind, importID, completedAt, stats.Conversations, stats.Messages, completedAt); err != nil {
+		if err := upsertSyncState(ctx, tx, sourceKind, importID, completedAt, stats.Conversations, stats.Messages, sourceHashCursor(sourceHash)); err != nil {
 			return err
 		}
 		return nil
@@ -205,6 +195,96 @@ func (a *Archive) ImportStream(ctx context.Context, sourcePath, provider, source
 		return ImportStats{}, err
 	}
 	return stats, nil
+}
+
+func (a *Archive) UpdateSyncCursor(ctx context.Context, sourceKind string, cursor SyncCursor) error {
+	if a == nil || a.store == nil {
+		return fmt.Errorf("archive is not open")
+	}
+	if sourceKind == "" {
+		return fmt.Errorf("source kind is required")
+	}
+	checkedAt := timefmt.FormatUTC(time.Now())
+	_, err := a.DB().ExecContext(ctx, `insert into sync_state (
+		source_kind, last_checked_at, cursor_kind, cursor_value, cursor_at, last_candidate_count, updated_at
+	) values (?, ?, ?, ?, nullif(?, ''), ?, ?)
+	on conflict(source_kind) do update set
+		last_checked_at = excluded.last_checked_at,
+		cursor_kind = excluded.cursor_kind,
+		cursor_value = excluded.cursor_value,
+		cursor_at = excluded.cursor_at,
+		last_candidate_count = excluded.last_candidate_count,
+		updated_at = excluded.updated_at`,
+		sourceKind, checkedAt, cursor.Kind, cursor.Value, cursor.At, cursor.CandidateCount, checkedAt)
+	if err != nil {
+		return fmt.Errorf("update sync cursor: %w", err)
+	}
+	return nil
+}
+
+func (a *Archive) RecordConversationSyncStatuses(ctx context.Context, statuses []ConversationSyncStatus) error {
+	if a == nil || a.store == nil {
+		return fmt.Errorf("archive is not open")
+	}
+	if len(statuses) == 0 {
+		return nil
+	}
+	checkedAt := timefmt.FormatUTC(time.Now())
+	return a.store.WithTx(ctx, func(tx *sql.Tx) error {
+		for _, status := range statuses {
+			if status.SourceKind == "" || status.Provider == "" || status.RawID == "" || status.Status == "" {
+				return fmt.Errorf("conversation sync status is missing required identity")
+			}
+			if err := upsertProvider(ctx, tx, status.Provider); err != nil {
+				return err
+			}
+			conversationID := status.ConversationID
+			if conversationID == "" {
+				conversationID = status.Provider + ":" + status.RawID
+			}
+			if _, err := tx.ExecContext(ctx, `insert into conversation_sync_status (
+				source_kind, provider, raw_id, conversation_id, status, http_status, last_import_id, last_seen_at, last_checked_at
+			) values (?, ?, ?, ?, ?, nullif(?, 0), null, ?, ?)
+			on conflict(source_kind, provider, raw_id) do update set
+				conversation_id = excluded.conversation_id,
+				status = excluded.status,
+				http_status = excluded.http_status,
+				last_seen_at = excluded.last_seen_at,
+				last_checked_at = excluded.last_checked_at`,
+				status.SourceKind, status.Provider, status.RawID, conversationID, status.Status, status.HTTPStatus, checkedAt, checkedAt); err != nil {
+				return fmt.Errorf("record conversation sync status: %w", err)
+			}
+		}
+		return nil
+	})
+}
+
+func upsertSyncState(ctx context.Context, tx *sql.Tx, sourceKind, importID, seenAt string, conversations, messages int, cursor SyncCursor) error {
+	_, err := tx.ExecContext(ctx, `insert into sync_state (
+		source_kind, last_import_id, last_import_at, last_checked_at, conversation_count, message_count,
+		cursor_kind, cursor_value, cursor_at, last_candidate_count, updated_at
+	) values (?, ?, ?, ?, ?, ?, ?, ?, nullif(?, ''), ?, ?)
+	on conflict(source_kind) do update set
+		last_import_id = excluded.last_import_id,
+		last_import_at = excluded.last_import_at,
+		last_checked_at = excluded.last_checked_at,
+		conversation_count = excluded.conversation_count,
+		message_count = excluded.message_count,
+		cursor_kind = excluded.cursor_kind,
+		cursor_value = excluded.cursor_value,
+		cursor_at = excluded.cursor_at,
+		last_candidate_count = excluded.last_candidate_count,
+		updated_at = excluded.updated_at`,
+		sourceKind, importID, seenAt, seenAt, conversations, messages,
+		cursor.Kind, cursor.Value, cursor.At, cursor.CandidateCount, seenAt)
+	if err != nil {
+		return fmt.Errorf("upsert sync state: %w", err)
+	}
+	return nil
+}
+
+func sourceHashCursor(sourceHash string) SyncCursor {
+	return SyncCursor{Kind: "source_hash", Value: sourceHash}
 }
 
 func completedImportStats(ctx context.Context, tx *sql.Tx, importID string) (ImportStats, bool, error) {
@@ -276,7 +356,7 @@ func upsertProvider(ctx context.Context, tx *sql.Tx, provider string) error {
 	return err
 }
 
-func upsertConversation(ctx context.Context, tx *sql.Tx, importID, now string, conversation Conversation) error {
+func upsertConversation(ctx context.Context, tx *sql.Tx, sourceKind, importID, now string, conversation Conversation) error {
 	if conversation.ID == "" || conversation.Provider == "" || conversation.RawID == "" {
 		return fmt.Errorf("conversation is missing a stable ID")
 	}
@@ -302,6 +382,9 @@ func upsertConversation(ctx context.Context, tx *sql.Tx, importID, now string, c
 		conversation.CreatedAt, conversation.UpdatedAt, conversation.CurrentNodeID, raw, importID, importID, now, len(conversation.Messages)); err != nil {
 		return fmt.Errorf("upsert conversation %s: %w", conversation.ID, err)
 	}
+	if err := upsertConversationSyncStatus(ctx, tx, sourceKind, conversation.Provider, conversation.RawID, conversation.ID, "seen", 0, importID, now); err != nil {
+		return err
+	}
 	for _, message := range conversation.Messages {
 		if err := upsertMessage(ctx, tx, importID, now, conversation.ID, message); err != nil {
 			return err
@@ -322,6 +405,27 @@ func upsertConversation(ctx context.Context, tx *sql.Tx, importID, now string, c
 	}
 	if err := rebuildConversationFTS(ctx, tx, conversation.ID); err != nil {
 		return err
+	}
+	return nil
+}
+
+func upsertConversationSyncStatus(ctx context.Context, tx *sql.Tx, sourceKind, provider, rawID, conversationID, status string, httpStatus int, importID, now string) error {
+	if sourceKind == "" || provider == "" || rawID == "" || conversationID == "" || status == "" {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `insert into conversation_sync_status (
+		source_kind, provider, raw_id, conversation_id, status, http_status, last_import_id, last_seen_at, last_checked_at
+	) values (?, ?, ?, ?, ?, nullif(?, 0), nullif(?, ''), ?, ?)
+	on conflict(source_kind, provider, raw_id) do update set
+		conversation_id = excluded.conversation_id,
+		status = excluded.status,
+		http_status = excluded.http_status,
+		last_import_id = excluded.last_import_id,
+		last_seen_at = excluded.last_seen_at,
+		last_checked_at = excluded.last_checked_at`,
+		sourceKind, provider, rawID, conversationID, status, httpStatus, importID, now, now)
+	if err != nil {
+		return fmt.Errorf("upsert conversation sync status %s/%s: %w", provider, rawID, err)
 	}
 	return nil
 }

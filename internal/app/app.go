@@ -13,7 +13,20 @@ import (
 
 	"github.com/openclaw/aicrawl/internal/archive"
 	"github.com/openclaw/aicrawl/internal/ingest/chatgptexport"
+	"github.com/openclaw/aicrawl/internal/ingest/claudecodejsonl"
 	"github.com/openclaw/aicrawl/internal/ingest/claudeexport"
+	"github.com/openclaw/aicrawl/internal/ingest/codexjsonl"
+	"github.com/openclaw/aicrawl/internal/ingest/cursorstore"
+	"github.com/openclaw/aicrawl/internal/ingest/geminicli"
+	"github.com/openclaw/aicrawl/internal/ingest/hermessession"
+	"github.com/openclaw/aicrawl/internal/ingest/openclawjsonl"
+	"github.com/openclaw/aicrawl/internal/sync/browser"
+	"github.com/openclaw/aicrawl/internal/sync/cdp"
+	"github.com/openclaw/aicrawl/internal/sync/chatgptappcache"
+	"github.com/openclaw/aicrawl/internal/sync/chatgptweb"
+	"github.com/openclaw/aicrawl/internal/sync/claudeweb"
+	"github.com/openclaw/aicrawl/internal/sync/webdiscover"
+	"github.com/openclaw/aicrawl/internal/sync/websync"
 	"github.com/openclaw/aicrawl/internal/timefmt"
 	"github.com/openclaw/crawlkit/control"
 )
@@ -59,6 +72,12 @@ func (a *App) Run(ctx context.Context, args []string) error {
 		return a.doctor(ctx, globals, rest)
 	case "import":
 		return a.importSource(ctx, globals, rest)
+	case "reconcile":
+		return a.reconcile(ctx, globals, rest)
+	case "sync":
+		return a.sync(ctx, globals, rest)
+	case "schedule":
+		return a.schedule(ctx, globals, rest)
 	case "conversations":
 		return a.conversations(ctx, globals, rest)
 	case "messages":
@@ -77,7 +96,7 @@ func (a *App) Run(ctx context.Context, args []string) error {
 }
 
 func (a *App) help() error {
-	_, err := io.WriteString(a.stdout, `aicrawl archives official Claude and ChatGPT conversation exports locally.
+	_, err := io.WriteString(a.stdout, `aicrawl archives AI conversation sources locally.
 
 Usage:
   aicrawl version
@@ -85,12 +104,17 @@ Usage:
   aicrawl doctor [--json]
   aicrawl metadata [--json]
   aicrawl status [--json]
-  aicrawl import <zip-or-json> [--provider claude|chatgpt|auto]
-  aicrawl conversations [--provider claude|chatgpt|all] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--limit 50]
+  aicrawl import <zip-json-jsonl-db-or-dir> [--provider claude|chatgpt|openclaw|codex|gemini|claude-code|cursor|hermes|auto] [--dry-run] [--json]
+  aicrawl reconcile <official-export-zip-or-json> [--provider claude|chatgpt|auto] [--json]
+  aicrawl sync web --provider chatgpt|claude [--source <json-or-zip>] [--profile <dir> | --cdp-url <url>] [--browser <path>] [--remote-debugging-port 0] [--capture <network.json>] [--chatgpt-app-cache <dir>] [--max-conversations 50] [--dry-run] [--json]
+  aicrawl schedule launchd --provider chatgpt|claude [--cdp-url <url> | --profile <dir>] [--browser <path>] [--remote-debugging-port 0] [--chatgpt-app-cache <dir>] [--interval-minutes 15] [--max-conversations 50] [--out <plist>] [--json]
+  aicrawl schedule launchd --provider openclaw|codex|gemini|claude-code|cursor|hermes --import-path <path> [--interval-minutes 15] [--out <plist>] [--json]
+  aicrawl schedule launchd --local-defaults [--interval-minutes 15] [--json]
+  aicrawl conversations [--provider claude|chatgpt|openclaw|codex|gemini|claude-code|cursor|hermes|all] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--limit 50]
   aicrawl messages --conversation <id> [--path current|all] [--around <message-id>] [--context 5 | --before N --after N]
-  aicrawl search <query> [--group messages|conversations] [--provider claude|chatgpt|all] [--scope visible|transcript|attachments|internal|all] [--role user|assistant|system|developer|tool|attachment|unknown|all] [--path current|all] [--sort relevance|recent] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--limit 25]
+  aicrawl search <query> [--group messages|conversations] [--provider claude|chatgpt|openclaw|codex|gemini|claude-code|cursor|hermes|all] [--scope visible|transcript|attachments|internal|all] [--role user|assistant|system|developer|tool|attachment|unknown|all] [--path current|all] [--sort relevance|recent] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--limit 25]
   aicrawl sql <readonly-sql> [--json]
-  aicrawl export markdown --out <dir> [--provider claude|chatgpt|all] [--conversation <id>] [--query <query>] [--scope visible|transcript|attachments|internal|all] [--role user|assistant|system|developer|tool|attachment|unknown|all] [--path current|all] [--sort relevance|recent] [--since YYYY-MM-DD] [--until YYYY-MM-DD]
+  aicrawl export markdown --out <dir> [--provider claude|chatgpt|openclaw|codex|gemini|claude-code|cursor|hermes|all] [--conversation <id>] [--query <query>] [--scope visible|transcript|attachments|internal|all] [--role user|assistant|system|developer|tool|attachment|unknown|all] [--path current|all] [--sort relevance|recent] [--since YYYY-MM-DD] [--until YYYY-MM-DD]
   aicrawl crawlbar manifest [--out ~/.crawlbar/apps/aicrawl.json]
 
 Global options:
@@ -190,9 +214,109 @@ func (a *App) status(ctx context.Context, globals globalOptions, args []string) 
 		}
 	}
 	if globals.format == "json" || parsed.bools["json"] {
-		return writeJSON(a.stdout, status)
+		return writeJSON(a.stdout, statusReport{
+			Status:       status,
+			WebSync:      a.webSyncStatus(ctx, rt),
+			LocalSources: a.localSourceStatus(ctx, rt),
+		})
 	}
 	return writeTextLine(a.stdout, "%s", status.Summary)
+}
+
+type statusReport struct {
+	control.Status
+	WebSync      []statusWebSync     `json:"web_sync,omitempty"`
+	LocalSources []statusLocalSource `json:"local_sources,omitempty"`
+}
+
+type statusWebSync struct {
+	Provider          string `json:"provider"`
+	SourceKind        string `json:"source_kind"`
+	State             string `json:"state"`
+	LastImportID      string `json:"last_import_id,omitempty"`
+	LastImportAt      string `json:"last_import_at,omitempty"`
+	LastCheckedAt     string `json:"last_checked_at,omitempty"`
+	CursorKind        string `json:"cursor_kind,omitempty"`
+	CursorValue       string `json:"cursor_value,omitempty"`
+	CursorAt          string `json:"cursor_at,omitempty"`
+	CandidateCount    int64  `json:"candidate_count,omitempty"`
+	ConversationCount int64  `json:"conversation_count,omitempty"`
+	MessageCount      int64  `json:"message_count,omitempty"`
+}
+
+type statusLocalSource struct {
+	Provider          string `json:"provider"`
+	SourceKind        string `json:"source_kind"`
+	State             string `json:"state"`
+	LastImportID      string `json:"last_import_id,omitempty"`
+	LastImportAt      string `json:"last_import_at,omitempty"`
+	LastCheckedAt     string `json:"last_checked_at,omitempty"`
+	CursorKind        string `json:"cursor_kind,omitempty"`
+	CursorValue       string `json:"cursor_value,omitempty"`
+	CursorAt          string `json:"cursor_at,omitempty"`
+	ConversationCount int64  `json:"conversation_count,omitempty"`
+	MessageCount      int64  `json:"message_count,omitempty"`
+}
+
+func (a *App) webSyncStatus(ctx context.Context, rt runtime) []statusWebSync {
+	providers := []struct {
+		provider   string
+		sourceKind string
+	}{
+		{provider: "chatgpt", sourceKind: "chatgpt_web"},
+		{provider: "claude", sourceKind: "claude_web"},
+	}
+	statuses := make([]statusWebSync, 0, len(providers))
+	for _, provider := range providers {
+		freshness := a.webFreshness(ctx, rt, provider.sourceKind)
+		statuses = append(statuses, statusWebSync{
+			Provider:          provider.provider,
+			SourceKind:        freshness.SourceKind,
+			State:             freshness.State,
+			LastImportID:      freshness.LastImportID,
+			LastImportAt:      freshness.LastImportAt,
+			LastCheckedAt:     freshness.LastCheckedAt,
+			CursorKind:        freshness.CursorKind,
+			CursorValue:       freshness.CursorValue,
+			CursorAt:          freshness.CursorAt,
+			CandidateCount:    freshness.CandidateCount,
+			ConversationCount: freshness.ConversationCount,
+			MessageCount:      freshness.MessageCount,
+		})
+	}
+	return statuses
+}
+
+func (a *App) localSourceStatus(ctx context.Context, rt runtime) []statusLocalSource {
+	sources := []struct {
+		provider   string
+		sourceKind string
+	}{
+		{provider: "openclaw", sourceKind: openclawjsonl.SourceKind},
+		{provider: "codex", sourceKind: codexjsonl.SourceKind},
+		{provider: "gemini", sourceKind: geminicli.SourceKind},
+		{provider: "claude-code", sourceKind: claudecodejsonl.SourceKind},
+		{provider: "cursor", sourceKind: cursorstore.SourceKind},
+		{provider: "hermes", sourceKind: hermessession.SourceKind},
+	}
+	statuses := make([]statusLocalSource, 0, len(sources))
+	for _, source := range sources {
+		freshness := a.sourceFreshness(ctx, rt, source.sourceKind, "never_imported")
+		statuses = append(statuses, statusLocalSource{
+			Provider:          source.provider,
+			SourceKind:        freshness.SourceKind,
+			State:             freshness.State,
+			LastImportID:      freshness.LastImportID,
+			LastImportAt:      freshness.LastImportAt,
+			LastCheckedAt:     freshness.LastCheckedAt,
+			CursorKind:        freshness.CursorKind,
+			CursorValue:       freshness.CursorValue,
+			CursorAt:          freshness.CursorAt,
+			ConversationCount: freshness.ConversationCount,
+			MessageCount:      freshness.MessageCount,
+		})
+	}
+	return statuses
 }
 
 type doctorReport struct {
@@ -312,16 +436,37 @@ func (a *App) doctor(ctx context.Context, globals globalOptions, args []string) 
 }
 
 func (a *App) importSource(ctx context.Context, globals globalOptions, args []string) error {
-	parsed, err := parseOptions(args, boolSet("json"), valueSet("provider"))
+	parsed, err := parseOptions(args, boolSet("json", "dry-run"), valueSet("provider"))
 	if err != nil {
 		return withExitCode(2, err)
 	}
 	if len(parsed.positionals) != 1 {
-		return withExitCode(2, fmt.Errorf("import requires exactly one ZIP or JSON path"))
+		return withExitCode(2, fmt.Errorf("import requires exactly one ZIP, JSON, JSONL, DB, or directory path"))
 	}
 	provider, err := importProvider(parsed.values["provider"])
 	if err != nil {
 		return withExitCode(2, err)
+	}
+	sourcePath := expandPath(parsed.positionals[0])
+	isDir, err := importSourceIsDir(sourcePath)
+	if err != nil {
+		return err
+	}
+	if parsed.bools["dry-run"] {
+		report, err := inspectImportSource(sourcePath, provider)
+		if err != nil {
+			return err
+		}
+		if globals.format == "json" || parsed.bools["json"] {
+			return writeJSON(a.stdout, report)
+		}
+		if err := writeTextLine(a.stdout, "dry-run: found %d conversations and %d messages from %s source", report.Conversations, report.Messages, report.Provider); err != nil {
+			return err
+		}
+		return writeTextLine(a.stdout, "%s", report.PrivacyReminder)
+	}
+	if isDir && !supportsDirectoryImport(provider) {
+		return withExitCode(2, fmt.Errorf("directory import requires provider openclaw, codex, gemini, claude-code, cursor, or hermes"))
 	}
 	rt, err := resolveRuntime(globals.configPath, true)
 	if err != nil {
@@ -332,49 +477,666 @@ func (a *App) importSource(ctx context.Context, globals globalOptions, args []st
 		return err
 	}
 	defer ar.Close()
-	stats, err := importStream(ctx, ar, parsed.positionals[0], provider)
+	if isDir {
+		stats, err := importDirectory(ctx, ar, sourcePath, provider)
+		if err != nil {
+			return err
+		}
+		if globals.format == "json" || parsed.bools["json"] {
+			return writeJSON(a.stdout, stats)
+		}
+		if err := writeTextLine(a.stdout, "imported %d conversations and %d messages from %d %s sources", stats.Conversations, stats.Messages, stats.Sources, stats.Provider); err != nil {
+			return err
+		}
+		return writeTextLine(a.stdout, "%s", stats.PrivacyReminder)
+	}
+	stats, err := importStream(ctx, ar, sourcePath, provider)
 	if err != nil {
 		return err
 	}
 	if globals.format == "json" || parsed.bools["json"] {
 		return writeJSON(a.stdout, stats)
 	}
-	if err := writeTextLine(a.stdout, "imported %d conversations and %d messages from %s export", stats.Conversations, stats.Messages, stats.Provider); err != nil {
+	if err := writeTextLine(a.stdout, "imported %d conversations and %d messages from %s source", stats.Conversations, stats.Messages, stats.Provider); err != nil {
 		return err
 	}
 	return writeTextLine(a.stdout, "%s", stats.PrivacyReminder)
 }
 
+type importDryRunReport struct {
+	DryRun          bool     `json:"dry_run"`
+	Provider        string   `json:"provider"`
+	SourceKind      string   `json:"source_kind"`
+	Sources         int      `json:"sources,omitempty"`
+	SkippedSources  int      `json:"skipped_sources,omitempty"`
+	Conversations   int      `json:"conversations"`
+	Messages        int      `json:"messages"`
+	Attachments     int      `json:"attachments"`
+	Warnings        []string `json:"warnings,omitempty"`
+	PrivacyReminder string   `json:"privacy_reminder"`
+}
+
+func inspectImportSource(path, provider string) (importDryRunReport, error) {
+	isDir, err := importSourceIsDir(path)
+	if err != nil {
+		return importDryRunReport{}, err
+	}
+	if isDir {
+		return inspectImportDirectory(path, provider)
+	}
+	return inspectImportFile(path, provider)
+}
+
+func inspectImportFile(path, provider string) (importDryRunReport, error) {
+	report := importDryRunReport{DryRun: true, PrivacyReminder: "Source files contain private conversation data. Dry-run does not write the archive."}
+	emit := func(conversation archive.Conversation, warnings []string) error {
+		report.Conversations++
+		report.Messages += len(conversation.Messages)
+		report.Attachments += len(conversation.Attachments)
+		report.Warnings = append(report.Warnings, warnings...)
+		return nil
+	}
+	header, err := streamImportSource(path, provider, emit)
+	if err != nil {
+		return importDryRunReport{}, err
+	}
+	report.Provider = header.Provider
+	report.SourceKind = header.SourceKind
+	report.Warnings = limitReportWarnings(report.Warnings)
+	return report, nil
+}
+
 func importStream(ctx context.Context, ar *archive.Archive, path, provider string) (archive.ImportStats, error) {
-	switch provider {
-	case "claude":
-		return ar.ImportStream(ctx, path, "claude", "claude_export", func(emit archive.ConversationEmitter) error {
-			_, err := claudeexport.StreamFile(path, emit)
-			return err
-		})
-	case "chatgpt":
-		return ar.ImportStream(ctx, path, "chatgpt", "chatgpt_export", func(emit archive.ConversationEmitter) error {
-			_, err := chatgptexport.StreamFile(path, emit)
-			return err
-		})
-	case "auto", "":
-		stats, err := importStream(ctx, ar, path, "claude")
-		if err == nil {
-			return stats, nil
-		}
-		if !errors.Is(err, claudeexport.ErrNotClaude) {
-			return archive.ImportStats{}, err
-		}
-		stats, err = importStream(ctx, ar, path, "chatgpt")
-		if err == nil {
-			return stats, nil
-		}
-		if errors.Is(err, chatgptexport.ErrNotChatGPT) {
-			return archive.ImportStats{}, fmt.Errorf("could not detect provider from official export shape")
+	header, err := importSourceIdentity(provider)
+	if err != nil {
+		if provider == "auto" || provider == "" {
+			return importStreamAuto(ctx, ar, path)
 		}
 		return archive.ImportStats{}, err
+	}
+	return ar.ImportStream(ctx, path, header.Provider, header.SourceKind, func(emit archive.ConversationEmitter) error {
+		_, err := streamImportSource(path, provider, emit)
+		return err
+	})
+}
+
+func streamImportSource(path, provider string, emit archive.ConversationEmitter) (archive.ParsedSource, error) {
+	switch provider {
+	case "claude":
+		return claudeexport.StreamFile(path, emit)
+	case "chatgpt":
+		return chatgptexport.StreamFile(path, emit)
+	case "openclaw":
+		return openclawjsonl.StreamFile(path, emit)
+	case "codex":
+		return codexjsonl.StreamFile(path, emit)
+	case "claude-code":
+		return claudecodejsonl.StreamFile(path, emit)
+	case "cursor":
+		return cursorstore.StreamFile(path, emit)
+	case "gemini":
+		return geminicli.StreamFile(path, emit)
+	case "hermes":
+		return hermessession.StreamFile(path, emit)
+	case "auto", "":
+		header, err := streamImportSource(path, "claude", emit)
+		if err == nil {
+			return header, nil
+		}
+		if !errors.Is(err, claudeexport.ErrNotClaude) {
+			return archive.ParsedSource{}, err
+		}
+		header, err = streamImportSource(path, "chatgpt", emit)
+		if err == nil {
+			return header, nil
+		}
+		if errors.Is(err, chatgptexport.ErrNotChatGPT) {
+			return archive.ParsedSource{}, fmt.Errorf("could not detect provider from official export shape")
+		}
+		return archive.ParsedSource{}, err
 	default:
-		return archive.ImportStats{}, fmt.Errorf("unsupported provider %q", provider)
+		return archive.ParsedSource{}, fmt.Errorf("unsupported provider %q", provider)
+	}
+}
+
+func importSourceIdentity(provider string) (archive.ParsedSource, error) {
+	switch provider {
+	case "claude":
+		return archive.ParsedSource{Provider: "claude", SourceKind: "claude_export"}, nil
+	case "chatgpt":
+		return archive.ParsedSource{Provider: "chatgpt", SourceKind: "chatgpt_export"}, nil
+	case "openclaw":
+		return archive.ParsedSource{Provider: openclawjsonl.Provider, SourceKind: openclawjsonl.SourceKind}, nil
+	case "codex":
+		return archive.ParsedSource{Provider: codexjsonl.Provider, SourceKind: codexjsonl.SourceKind}, nil
+	case "claude-code":
+		return archive.ParsedSource{Provider: claudecodejsonl.Provider, SourceKind: claudecodejsonl.SourceKind}, nil
+	case "cursor":
+		return archive.ParsedSource{Provider: cursorstore.Provider, SourceKind: cursorstore.SourceKind}, nil
+	case "gemini":
+		return archive.ParsedSource{Provider: geminicli.Provider, SourceKind: geminicli.SourceKind}, nil
+	case "hermes":
+		return archive.ParsedSource{Provider: hermessession.Provider, SourceKind: hermessession.SourceKind}, nil
+	default:
+		return archive.ParsedSource{}, fmt.Errorf("unsupported provider %q", provider)
+	}
+}
+
+func importStreamAuto(ctx context.Context, ar *archive.Archive, path string) (archive.ImportStats, error) {
+	stats, err := importStream(ctx, ar, path, "claude")
+	if err == nil {
+		return stats, nil
+	}
+	if !errors.Is(err, claudeexport.ErrNotClaude) {
+		return archive.ImportStats{}, err
+	}
+	stats, err = importStream(ctx, ar, path, "chatgpt")
+	if err == nil {
+		return stats, nil
+	}
+	if errors.Is(err, chatgptexport.ErrNotChatGPT) {
+		return archive.ImportStats{}, fmt.Errorf("could not detect provider from official export shape")
+	}
+	return archive.ImportStats{}, err
+}
+
+func (a *App) sync(ctx context.Context, globals globalOptions, args []string) error {
+	if len(args) == 0 || args[0] != "web" {
+		return withExitCode(2, fmt.Errorf("sync requires subcommand web"))
+	}
+	return a.syncWeb(ctx, globals, args[1:])
+}
+
+func (a *App) syncWeb(ctx context.Context, globals globalOptions, args []string) error {
+	parsed, err := parseOptions(args, boolSet("json", "dry-run"), valueSet("provider", "profile", "cdp-url", "browser", "remote-debugging-port", "capture", "source", "chatgpt-app-cache", "max-conversations"))
+	if err != nil {
+		return withExitCode(2, err)
+	}
+	if len(parsed.positionals) != 0 {
+		return withExitCode(2, fmt.Errorf("sync web does not accept positional arguments"))
+	}
+	provider, err := webProvider(parsed.values["provider"])
+	if err != nil {
+		return withExitCode(2, err)
+	}
+	sourcePath := parsed.values["source"]
+	if sourcePath != "" {
+		sourcePath = expandPath(sourcePath)
+	}
+	chatGPTAppCachePath := parsed.values["chatgpt-app-cache"]
+	if chatGPTAppCachePath != "" {
+		chatGPTAppCachePath = expandPath(chatGPTAppCachePath)
+	}
+	if chatGPTAppCachePath != "" && provider != chatgptweb.Provider {
+		return withExitCode(2, fmt.Errorf("--chatgpt-app-cache is only supported with --provider chatgpt"))
+	}
+	if chatGPTAppCachePath != "" && sourcePath != "" {
+		return withExitCode(2, fmt.Errorf("--chatgpt-app-cache cannot be combined with --source"))
+	}
+	dryRun := parsed.bools["dry-run"]
+	maxConversations, err := parsePositiveOption("max-conversations", parsed.values["max-conversations"], 50)
+	if err != nil {
+		return withExitCode(2, err)
+	}
+	remoteDebuggingPort, hasRemoteDebuggingPort, err := parseNonNegativeOption("remote-debugging-port", parsed.values["remote-debugging-port"])
+	if err != nil {
+		return withExitCode(2, err)
+	}
+	rt, err := resolveRuntime(globals.configPath, !dryRun)
+	if err != nil {
+		return err
+	}
+	browserPath := parsed.values["browser"]
+	if browserPath != "" {
+		browserPath = expandPath(browserPath)
+	}
+	profilePath := parsed.values["profile"]
+	if profilePath != "" {
+		profilePath = expandPath(profilePath)
+	} else if parsed.values["cdp-url"] == "" {
+		profilePath = filepath.Join(rt.CacheDir, "browser-profiles", provider)
+	}
+	session, err := browser.BuildSessionPlan(browser.SessionOptions{
+		Provider:            provider,
+		ProfilePath:         profilePath,
+		CDPURL:              parsed.values["cdp-url"],
+		BrowserPath:         browserPath,
+		RemoteDebuggingPort: remoteDebuggingPort,
+	})
+	if err != nil {
+		return withExitCode(2, err)
+	}
+	if parsed.values["cdp-url"] != "" && (browserPath != "" || hasRemoteDebuggingPort) {
+		session.Warnings = append(session.Warnings, "--browser and --remote-debugging-port are ignored when --cdp-url is set")
+	}
+	var discovery *webdiscover.Report
+	if parsed.values["capture"] != "" {
+		capturePath := expandPath(parsed.values["capture"])
+		capture, err := os.Open(capturePath)
+		if err != nil {
+			return fmt.Errorf("open web capture: %w", err)
+		}
+		report, err := webdiscover.Discover(provider, capture)
+		closeErr := capture.Close()
+		if err != nil {
+			return err
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+		discovery = &report
+	}
+	if discovery != nil && discovery.State != "matched" && !dryRun {
+		return withExitCode(2, contractWriteError(discovery.State))
+	}
+	freshness := a.webFreshness(ctx, rt, session.SourceKind)
+	var sourceStats *websync.SourceStats
+	if sourcePath != "" {
+		stats, err := inspectWebSource(sourcePath, provider)
+		if err != nil {
+			return err
+		}
+		sourceStats = &stats
+	}
+	var chatGPTAppIDs []string
+	if chatGPTAppCachePath != "" {
+		stats, ids, err := inspectChatGPTAppCache(chatGPTAppCachePath, maxConversations)
+		if err != nil {
+			return err
+		}
+		chatGPTAppIDs = ids
+		sourceStats = &stats
+		if len(chatGPTAppIDs) == 0 && !dryRun {
+			return fmt.Errorf("ChatGPT app cache contains no conversation ID candidates")
+		}
+	}
+	if !dryRun {
+		if sourcePath == "" && session.CDPURL == "" {
+			firstRunLoginRequired := session.AuthState == "login_required"
+			launch, err := browser.LaunchProfile(ctx, browser.LaunchOptions{
+				Provider:            provider,
+				ProfilePath:         profilePath,
+				BrowserPath:         browserPath,
+				RemoteDebuggingPort: remoteDebuggingPort,
+			})
+			if err != nil {
+				return err
+			}
+			session.CDPURL = launch.Endpoint
+			session.BrowserPath = launch.BrowserPath
+			session.Launched = launch.Launched
+			session.LaunchPID = launch.PID
+			session.RemoteDebuggingPort = launch.RemoteDebuggingPort
+			if firstRunLoginRequired {
+				session.AuthState = "login_required"
+				session.Warnings = append(session.Warnings, "browser launched with a new dedicated profile; log in to "+session.DisplayName+" and rerun sync")
+				report := websync.BuildReport(session, discovery, freshness, sourceStats, false)
+				if globals.format == "json" || parsed.bools["json"] {
+					return writeJSON(a.stdout, report)
+				}
+				if err := writeTextLine(a.stdout, "%s web sync: login required; browser launched at %s", report.Provider, report.CDPURL); err != nil {
+					return err
+				}
+				for _, warning := range report.Warnings {
+					if err := writeTextLine(a.stdout, "warning: %s", warning); err != nil {
+						return err
+					}
+				}
+				return nil
+			}
+			if launch.Reused {
+				session.AuthState = "browser_reused"
+			} else {
+				session.AuthState = "browser_launched"
+			}
+		}
+		ar, err := archive.Open(ctx, rt.DBPath)
+		if err != nil {
+			return err
+		}
+		defer ar.Close()
+		var stats archive.ImportStats
+		if sourcePath != "" {
+			stats, err = syncWebSource(ctx, ar, sourcePath, provider)
+		} else {
+			stats, err = syncWebLive(ctx, ar, rt, provider, session, maxConversations, chatGPTAppIDs)
+		}
+		if err != nil {
+			return err
+		}
+		if globals.format == "json" || parsed.bools["json"] {
+			return writeJSON(a.stdout, stats)
+		}
+		if err := writeTextLine(a.stdout, "synced %d conversations and %d messages from %s web payloads", stats.Conversations, stats.Messages, stats.Provider); err != nil {
+			return err
+		}
+		return writeTextLine(a.stdout, "%s", stats.PrivacyReminder)
+	}
+	if sourceStats == nil && session.CDPURL != "" {
+		stats, err := inspectWebLive(ctx, provider, session, maxConversations)
+		if err != nil {
+			stats = websync.SourceStats{
+				Kind:     "live_list_unavailable",
+				Warnings: []string{"live list candidate inspection unavailable: " + err.Error()},
+			}
+		}
+		sourceStats = &stats
+	}
+	report := websync.BuildReport(session, discovery, freshness, sourceStats, true)
+	if globals.format == "json" || parsed.bools["json"] {
+		return writeJSON(a.stdout, report)
+	}
+	if err := writeTextLine(a.stdout, "%s web sync: %s auth, %s contract, %s freshness", report.Provider, report.AuthState, report.EndpointContractState, report.Freshness.State); err != nil {
+		return err
+	}
+	for _, warning := range report.Warnings {
+		if err := writeTextLine(a.stdout, "warning: %s", warning); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func inspectWebSource(path, provider string) (websync.SourceStats, error) {
+	stats := websync.SourceStats{Kind: "captured_payload", Path: path}
+	emit := func(conversation archive.Conversation, warnings []string) error {
+		stats.Conversations++
+		stats.Messages += len(conversation.Messages)
+		stats.Attachments += len(conversation.Attachments)
+		stats.Warnings = append(stats.Warnings, warnings...)
+		return nil
+	}
+	switch provider {
+	case chatgptweb.Provider:
+		if _, err := chatgptweb.StreamFile(path, emit); err != nil {
+			return websync.SourceStats{}, err
+		}
+	case claudeweb.Provider:
+		if _, err := claudeweb.StreamFile(path, emit); err != nil {
+			return websync.SourceStats{}, err
+		}
+	default:
+		return websync.SourceStats{}, fmt.Errorf("unsupported web provider %q", provider)
+	}
+	return stats, nil
+}
+
+func inspectChatGPTAppCache(path string, maxConversations int) (websync.SourceStats, []string, error) {
+	report, err := chatgptappcache.Discover(path, maxConversations)
+	if err != nil {
+		return websync.SourceStats{}, nil, err
+	}
+	stats := websync.SourceStats{
+		Kind:          report.SourceKind,
+		Path:          path,
+		Conversations: len(report.IDs),
+		Warnings:      append([]string(nil), report.Warnings...),
+	}
+	return stats, append([]string(nil), report.IDs...), nil
+}
+
+func inspectWebLive(ctx context.Context, provider string, session browser.SessionPlan, maxConversations int) (websync.SourceStats, error) {
+	spec, err := browser.Provider(provider)
+	if err != nil {
+		return websync.SourceStats{}, err
+	}
+	cdpSession, err := cdp.Open(ctx, cdp.Options{
+		Endpoint:       session.CDPURL,
+		HomeURL:        "",
+		AllowedOrigins: spec.Origins,
+	})
+	if err != nil {
+		return websync.SourceStats{}, err
+	}
+	defer cdpSession.Close(1000, "")
+	stats := websync.SourceStats{Kind: "live_list"}
+	switch provider {
+	case chatgptweb.Provider:
+		inspection, err := chatgptweb.InspectLive(ctx, chatGPTCDPFetcher{session: cdpSession}, chatgptweb.LiveOptions{MaxConversations: maxConversations})
+		if err != nil {
+			return websync.SourceStats{}, err
+		}
+		stats.Conversations = inspection.CandidateConversations
+		stats.Warnings = append(stats.Warnings, inspection.Warnings...)
+	case claudeweb.Provider:
+		inspection, err := claudeweb.InspectLive(ctx, claudeCDPFetcher{session: cdpSession}, claudeweb.LiveOptions{MaxConversations: maxConversations})
+		if err != nil {
+			return websync.SourceStats{}, err
+		}
+		stats.Conversations = inspection.CandidateConversations
+		stats.Warnings = append(stats.Warnings, inspection.Warnings...)
+	default:
+		return websync.SourceStats{}, fmt.Errorf("unsupported web provider %q", provider)
+	}
+	return stats, nil
+}
+
+func contractWriteError(state string) error {
+	if state == "" {
+		state = "unknown"
+	}
+	return fmt.Errorf("contract_%s: endpoint contract is %s; refusing to sync before archive writes", state, state)
+}
+
+func syncWebSource(ctx context.Context, ar *archive.Archive, path, provider string) (archive.ImportStats, error) {
+	switch provider {
+	case chatgptweb.Provider:
+		return ar.ImportStream(ctx, path, chatgptweb.Provider, chatgptweb.SourceKind, func(emit archive.ConversationEmitter) error {
+			_, err := chatgptweb.StreamFile(path, emit)
+			return err
+		})
+	case claudeweb.Provider:
+		return ar.ImportStream(ctx, path, claudeweb.Provider, claudeweb.SourceKind, func(emit archive.ConversationEmitter) error {
+			_, err := claudeweb.StreamFile(path, emit)
+			return err
+		})
+	default:
+		return archive.ImportStats{}, fmt.Errorf("unsupported web provider %q", provider)
+	}
+}
+
+func syncWebLive(ctx context.Context, ar *archive.Archive, rt runtime, provider string, session browser.SessionPlan, maxConversations int, chatGPTAppIDs []string) (archive.ImportStats, error) {
+	spec, err := browser.Provider(provider)
+	if err != nil {
+		return archive.ImportStats{}, err
+	}
+	state, ok, err := ar.SyncState(ctx, spec.SourceKind)
+	if err != nil {
+		return archive.ImportStats{}, err
+	}
+	cursorAfter := ""
+	if ok && state.CursorKind == "provider_updated_at" {
+		cursorAfter = state.CursorAt
+		if cursorAfter == "" {
+			cursorAfter = state.CursorValue
+		}
+	}
+	cdpSession, err := cdp.Open(ctx, cdp.Options{
+		Endpoint:       session.CDPURL,
+		HomeURL:        spec.HomeURL,
+		AllowedOrigins: spec.Origins,
+	})
+	if err != nil {
+		return archive.ImportStats{}, err
+	}
+	defer cdpSession.Close(1000, "")
+	var payload []byte
+	var cursor archive.SyncCursor
+	var warnings []string
+	var noChanges bool
+	var syncStatuses []archive.ConversationSyncStatus
+	switch provider {
+	case chatgptweb.Provider:
+		result, fetchErr := chatgptweb.FetchLiveWithCursor(ctx, chatGPTCDPFetcher{session: cdpSession}, chatgptweb.LiveOptions{MaxConversations: maxConversations, CursorAfter: cursorAfter, SeedConversationIDs: chatGPTAppIDs})
+		err = fetchErr
+		payload = result.Payload
+		warnings = append(warnings, result.Warnings...)
+		noChanges = result.NoChanges
+		cursor = archive.SyncCursor{Kind: result.Cursor.Kind, Value: result.Cursor.Value, At: result.Cursor.At, CandidateCount: result.Cursor.CandidateCount}
+		for _, skipped := range result.SkippedDetails {
+			syncStatuses = append(syncStatuses, webConversationStatus(spec.SourceKind, provider, skipped.ID, "inaccessible", skipped.Status))
+		}
+	case claudeweb.Provider:
+		result, fetchErr := claudeweb.FetchLiveWithCursor(ctx, claudeCDPFetcher{session: cdpSession}, claudeweb.LiveOptions{MaxConversations: maxConversations, CursorAfter: cursorAfter})
+		err = fetchErr
+		payload = result.Payload
+		warnings = append(warnings, result.Warnings...)
+		noChanges = result.NoChanges
+		cursor = archive.SyncCursor{Kind: result.Cursor.Kind, Value: result.Cursor.Value, At: result.Cursor.At, CandidateCount: result.Cursor.CandidateCount}
+		for _, skipped := range result.SkippedDetails {
+			syncStatuses = append(syncStatuses, webConversationStatus(spec.SourceKind, provider, skipped.ID, "inaccessible", skipped.Status))
+		}
+	default:
+		err = fmt.Errorf("unsupported web provider %q", provider)
+	}
+	if err != nil {
+		return archive.ImportStats{}, err
+	}
+	if noChanges {
+		if err := ar.RecordConversationSyncStatuses(ctx, syncStatuses); err != nil {
+			return archive.ImportStats{}, err
+		}
+		if cursor.Kind == "" && cursorAfter != "" {
+			cursor = archive.SyncCursor{Kind: "provider_updated_at", Value: cursorAfter, At: cursorAfter}
+		}
+		if err := ar.UpdateSyncCursor(ctx, spec.SourceKind, cursor); err != nil {
+			return archive.ImportStats{}, err
+		}
+		return webNoChangeStats(provider, spec.SourceKind, warnings), nil
+	}
+	tempPath, cleanup, err := writeLiveSyncTemp(rt, provider, payload)
+	if err != nil {
+		return archive.ImportStats{}, err
+	}
+	defer cleanup()
+	stats, err := syncWebSource(ctx, ar, tempPath, provider)
+	if err != nil {
+		return archive.ImportStats{}, err
+	}
+	stats.Warnings = append(stats.Warnings, warnings...)
+	if cursor.Kind != "" {
+		if err := ar.UpdateSyncCursor(ctx, spec.SourceKind, cursor); err != nil {
+			return archive.ImportStats{}, err
+		}
+	}
+	if err := ar.RecordConversationSyncStatuses(ctx, syncStatuses); err != nil {
+		return archive.ImportStats{}, err
+	}
+	return stats, nil
+}
+
+func webConversationStatus(sourceKind, provider, rawID, status string, httpStatus int) archive.ConversationSyncStatus {
+	return archive.ConversationSyncStatus{
+		SourceKind:     sourceKind,
+		Provider:       provider,
+		RawID:          rawID,
+		ConversationID: provider + ":" + rawID,
+		Status:         status,
+		HTTPStatus:     httpStatus,
+	}
+}
+
+func webNoChangeStats(provider, sourceKind string, warnings []string) archive.ImportStats {
+	now := timefmt.FormatUTC(time.Now())
+	return archive.ImportStats{
+		Provider:        provider,
+		SourceKind:      sourceKind,
+		Warnings:        warnings,
+		CompletedAt:     now,
+		PrivacyReminder: "No new web conversations found. aicrawl did not fetch detail payloads or write archive rows.",
+	}
+}
+
+type chatGPTCDPFetcher struct {
+	session *cdp.Session
+}
+
+func (f chatGPTCDPFetcher) Fetch(ctx context.Context, requestURL string) (chatgptweb.FetchResponse, error) {
+	resp, err := f.session.FetchWithOptions(ctx, requestURL, cdp.FetchOptions{BearerTokenFromAuthSession: true})
+	if err != nil {
+		return chatgptweb.FetchResponse{}, err
+	}
+	return chatgptweb.FetchResponse{Status: resp.Status, URL: resp.URL, Body: resp.Body}, nil
+}
+
+type claudeCDPFetcher struct {
+	session *cdp.Session
+}
+
+func (f claudeCDPFetcher) Fetch(ctx context.Context, requestURL string) (claudeweb.FetchResponse, error) {
+	resp, err := f.session.Fetch(ctx, requestURL)
+	if err != nil {
+		return claudeweb.FetchResponse{}, err
+	}
+	return claudeweb.FetchResponse{Status: resp.Status, URL: resp.URL, Body: resp.Body}, nil
+}
+
+func writeLiveSyncTemp(rt runtime, provider string, payload []byte) (string, func(), error) {
+	dir := filepath.Join(rt.CacheDir, "live-sync")
+	if err := ensurePrivateDir(dir); err != nil {
+		return "", nil, err
+	}
+	file, err := os.CreateTemp(dir, provider+"-*.json")
+	if err != nil {
+		return "", nil, fmt.Errorf("create private live sync temp file: %w", err)
+	}
+	path := file.Name()
+	cleanup := func() {
+		_ = os.Remove(path)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		_ = file.Close()
+		cleanup()
+		return "", nil, fmt.Errorf("chmod live sync temp file: %w", err)
+	}
+	if _, err := file.Write(payload); err != nil {
+		_ = file.Close()
+		cleanup()
+		return "", nil, fmt.Errorf("write live sync temp file: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		cleanup()
+		return "", nil, fmt.Errorf("close live sync temp file: %w", err)
+	}
+	return path, cleanup, nil
+}
+
+func (a *App) webFreshness(ctx context.Context, rt runtime, sourceKind string) websync.Freshness {
+	return a.sourceFreshness(ctx, rt, sourceKind, "never_synced")
+}
+
+func (a *App) sourceFreshness(ctx context.Context, rt runtime, sourceKind, missingState string) websync.Freshness {
+	freshness := websync.Freshness{State: "archive_missing", SourceKind: sourceKind}
+	if !archive.Exists(rt.DBPath) {
+		return freshness
+	}
+	ar, err := archive.OpenReadOnly(ctx, rt.DBPath)
+	if err != nil {
+		freshness.State = "archive_unreadable"
+		return freshness
+	}
+	defer ar.Close()
+	state, ok, err := ar.SyncState(ctx, sourceKind)
+	if err != nil {
+		freshness.State = "sync_state_unreadable"
+		return freshness
+	}
+	if !ok {
+		freshness.State = missingState
+		return freshness
+	}
+	return websync.Freshness{
+		State:             "seen",
+		SourceKind:        state.SourceKind,
+		LastImportID:      state.LastImportID,
+		LastImportAt:      state.LastImportAt,
+		LastCheckedAt:     state.LastCheckedAt,
+		CursorKind:        state.CursorKind,
+		CursorValue:       state.CursorValue,
+		CursorAt:          state.CursorAt,
+		CandidateCount:    state.CandidateCount,
+		ConversationCount: state.ConversationCount,
+		MessageCount:      state.MessageCount,
 	}
 }
 
@@ -723,12 +1485,16 @@ func controlCounts(counts archive.Counts) []control.Count {
 }
 
 func parseLimit(value string, fallback int) (int, error) {
+	return parsePositiveOption("limit", value, fallback)
+}
+
+func parsePositiveOption(name, value string, fallback int) (int, error) {
 	if value == "" {
 		return fallback, nil
 	}
 	limit, err := strconv.Atoi(value)
 	if err != nil || limit <= 0 {
-		return 0, fmt.Errorf("--limit must be a positive integer")
+		return 0, fmt.Errorf("--%s must be a positive integer", name)
 	}
 	return limit, nil
 }
@@ -878,10 +1644,10 @@ func providerOrAll(value string) (string, error) {
 		return "all", nil
 	}
 	switch value {
-	case "all", "claude", "chatgpt":
+	case "all", "claude", "chatgpt", "openclaw", "codex", "gemini", "claude-code", "cursor", "hermes":
 		return value, nil
 	default:
-		return "", fmt.Errorf("--provider must be claude, chatgpt, or all")
+		return "", fmt.Errorf("--provider must be claude, chatgpt, openclaw, codex, gemini, claude-code, cursor, hermes, or all")
 	}
 }
 
@@ -890,9 +1656,21 @@ func importProvider(value string) (string, error) {
 		return "auto", nil
 	}
 	switch value {
-	case "auto", "claude", "chatgpt":
+	case "auto", "claude", "chatgpt", "openclaw", "codex", "gemini", "claude-code", "cursor", "hermes":
 		return value, nil
 	default:
-		return "", fmt.Errorf("--provider must be claude, chatgpt, or auto")
+		return "", fmt.Errorf("--provider must be claude, chatgpt, openclaw, codex, gemini, claude-code, cursor, hermes, or auto")
+	}
+}
+
+func webProvider(value string) (string, error) {
+	if value == "" {
+		return "", fmt.Errorf("--provider is required")
+	}
+	switch value {
+	case "chatgpt", "claude":
+		return value, nil
+	default:
+		return "", fmt.Errorf("--provider must be chatgpt or claude")
 	}
 }

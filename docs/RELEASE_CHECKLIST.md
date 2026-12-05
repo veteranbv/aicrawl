@@ -50,26 +50,112 @@ Run:
 "$BIN" doctor --json
 "$BIN" metadata --json
 "$BIN" status --json
+"$BIN" import ./testdata/redacted/chatgpt-export.fixture.zip --dry-run --json
 "$BIN" import ./testdata/redacted/claude-export.fixture.zip --provider claude --json
 "$BIN" import ./testdata/redacted/chatgpt-export.fixture.zip --provider chatgpt --json
+"$BIN" reconcile ./testdata/redacted/chatgpt-export.fixture.zip --provider chatgpt --json
+"$BIN" import ./testdata/redacted/openclaw-session.fixture.jsonl --provider openclaw --json
+"$BIN" import ./testdata/redacted/codex-session.fixture.jsonl --provider codex --json
+mkdir -p "$SMOKE/codex-root"
+cp ./testdata/redacted/codex-session.fixture.jsonl "$SMOKE/codex-root/session.jsonl"
+"$BIN" import "$SMOKE/codex-root" --provider codex --dry-run --json
+"$BIN" import ./testdata/redacted/gemini-session.fixture.json --provider gemini --json
+"$BIN" import ./testdata/redacted/claude-code-session.fixture.jsonl --provider claude-code --json
+"$BIN" import ./testdata/redacted/hermes-session.fixture.json --provider hermes --json
+"$BIN" sync web --provider chatgpt --source ./testdata/redacted/chatgpt-web-conversation.fixture.json --json
+"$BIN" sync web --provider claude --source ./testdata/redacted/claude-web-conversation.fixture.json --json
 "$BIN" import ./testdata/redacted/claude-export.fixture.zip --provider claude --json
 "$BIN" import ./testdata/redacted/chatgpt-export.fixture.zip --provider chatgpt --json
+"$BIN" sync web --provider chatgpt --source ./testdata/redacted/chatgpt-web-conversation.fixture.json --dry-run --json
+mkdir -p "$SMOKE/chatgpt-app-cache/conversations-v3-fixture"
+touch "$SMOKE/chatgpt-app-cache/conversations-v3-fixture/chatgpt-fixture-cache-id.data"
+"$BIN" sync web --provider chatgpt --chatgpt-app-cache "$SMOKE/chatgpt-app-cache" --dry-run --json
+"$BIN" status --json
 "$BIN" conversations --limit 10
 "$BIN" messages --conversation chatgpt:chatgpt-conv-branchy --path all
+"$BIN" search "openclaw jsonl fixture assistant phrase" --provider openclaw --json
+"$BIN" search "codex jsonl fixture assistant phrase" --provider codex --json
+"$BIN" search "gemini cli fixture assistant phrase" --provider gemini --json
+"$BIN" search "claude code jsonl fixture assistant phrase" --provider claude-code --json
+"$BIN" search "hermes json fixture assistant phrase" --provider hermes --json
+"$BIN" search "web sync claude fixture assistant phrase" --provider claude --json
 "$BIN" search "AND OR NOT NEAR *"
 "$BIN" sql "select count(*) from messages"
 ! "$BIN" sql "update messages set role = 'x'"
+"$BIN" schedule launchd --provider chatgpt --cdp-url http://127.0.0.1:9222 --out "$SMOKE/aicrawl-sync.plist" --json
+"$BIN" schedule launchd --provider chatgpt --profile "$SMOKE/chatgpt-profile" --out "$SMOKE/aicrawl-sync-profile.plist" --json
+"$BIN" schedule launchd --provider codex --import-path "$SMOKE/codex-root" --out "$SMOKE/aicrawl-import-codex.plist" --json
+mkdir -p "$HOME/.codex/sessions" "$HOME/Library/Application Support/Claude" "$HOME/.hermes"
+"$BIN" schedule launchd --local-defaults --interval-minutes 5 --json
 "$BIN" export markdown --out "$SMOKE/exported-md"
 "$BIN" crawlbar manifest --out "$SMOKE/aicrawl.crawlbar.json"
 ```
+
+Optional live-browser dry-run smoke, only when a logged-in provider browser page is already open in a browser with a Chrome DevTools endpoint. These commands count list candidates only; they must not fetch detail payloads or create/write the archive when run in the isolated home above:
+
+```bash
+"$BIN" sync web --provider chatgpt --cdp-url http://127.0.0.1:9222 --max-conversations 1 --dry-run --json
+"$BIN" sync web --provider claude --cdp-url http://127.0.0.1:9223 --max-conversations 1 --dry-run --json
+```
+
+The repeatable version of this check is `scripts/live-provider-smoke.sh`, documented in `docs/LIVE_PROVIDER_SMOKE.md`. Use it for field-readiness evidence because it builds the current checkout, isolates the archive runtime, and prints only aggregate result fields:
+
+```bash
+scripts/live-provider-smoke.sh --provider chatgpt --cdp-url http://127.0.0.1:9222 --mode dry-run
+scripts/live-provider-smoke.sh --provider claude --cdp-url http://127.0.0.1:9223 --mode dry-run
+```
+
+Optional ChatGPT macOS app-cache ID dry-run smoke, only when a local native app cache exists. This discovers filename-derived IDs and must not read cache bodies or fetch detail payloads:
+
+```bash
+scripts/live-provider-smoke.sh --provider chatgpt --cdp-url http://127.0.0.1:9222 --chatgpt-app-cache "$HOME/Library/Application Support/com.openai.chat" --mode dry-run --max-conversations 10
+```
+
+Optional live-browser write smoke, only when a logged-in provider browser page is already open in a browser with a Chrome DevTools endpoint and it is acceptable to import one real recent conversation into the isolated temp-home archive:
+
+```bash
+"$BIN" sync web --provider chatgpt --cdp-url http://127.0.0.1:9222 --max-conversations 1 --json
+"$BIN" sync web --provider claude --cdp-url http://127.0.0.1:9223 --max-conversations 1 --json
+```
+
+Prefer the scripted aggregate-only form for handoff notes:
+
+```bash
+scripts/live-provider-smoke.sh --provider chatgpt --cdp-url http://127.0.0.1:9222 --mode write --max-conversations 1
+scripts/live-provider-smoke.sh --provider claude --cdp-url http://127.0.0.1:9223 --mode write --max-conversations 1
+```
+
+For ChatGPT app-cache-seeded write proof, add `--chatgpt-app-cache "$HOME/Library/Application Support/com.openai.chat"` to the ChatGPT smoke command.
+
+Optional profile-launch smoke, only when Chrome/Chromium/Microsoft Edge is available and it is acceptable for the command to open a provider browser window:
+
+```bash
+"$BIN" sync web --provider chatgpt --profile "$SMOKE/chatgpt-profile" --max-conversations 1 --json
+```
+
+Cursor import coverage is exercised by generated SQLite fixtures in the Go test suite rather than checked-in binary `store.db` or `state.vscdb` fixtures.
 
 Expected result:
 
 - JSON commands emit valid JSON.
 - Fixture re-imports report already-imported status.
+- Reconciliation reports missing and divergent counts without writing the archive.
+- Local transcript and captured web payload fixtures are searchable after import.
+- ChatGPT app-cache dry-run reports `source.kind = chatgpt_app_cache_ids` without creating an archive or reading cache bodies.
+- OpenClaw imports preserve redacted `sourceChannel` and sender metadata in structured conversation/message fields when present.
+- Directory imports and dry-runs skip control-only local transcript files with a redacted warning and cap warning arrays at 100 entries plus a truncation summary.
+- Directory dry-runs for local transcript providers report aggregate source counts without writing the archive or emitting private source paths.
+- `status --json` reports `web_sync` freshness for ChatGPT and Claude web source kinds plus `local_sources` freshness for local transcript providers, including `last_checked_at`, cursor metadata, and candidate counts when available.
+- Repeated live web syncs with unchanged provider update cursors return a successful no-change result instead of re-importing the same detail payload.
+- Live web sync records 403/404/410 detail responses in `conversation_sync_status` as `inaccessible` while preserving accessible conversations from the same batch and without deleting existing archive rows.
+- Optional live-browser dry-runs report `source.kind` as `live_list` with candidate counts, or `live_list_unavailable` with a warning when no provider page target is attached; they do not write the archive.
+- `scripts/live-provider-smoke.sh` reports only aggregate JSON fields and uses isolated runtime directories for dry-run/write field smoke.
+- Stale or partial web endpoint captures fail before archive writes with a stable `contract_<state>` error prefix.
+- Live fetch unit tests skip 403/404/410 conversation details while preserving accessible ChatGPT/Claude details in the same batch.
 - Reserved-term search succeeds.
 - Read-only SQL succeeds.
 - Mutating SQL is rejected.
+- CDP and profile LaunchAgent plist generation succeeds without credentials.
 - Markdown export writes private files.
 - CrawlBar manifest generation succeeds.
 

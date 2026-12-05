@@ -34,13 +34,15 @@ Maintainers should review:
 - SQLite schema and migration behavior in `internal/schema/`.
 - import idempotency and raw payload preservation in `internal/archive/`.
 - Claude and ChatGPT parsing under `internal/ingest/`.
+- OpenClaw, Codex, Gemini, Claude Code, Cursor, and Hermes local transcript/store parsing under `internal/ingest/`.
 - ZIP safety and source limits in `internal/security/`.
+- browser-profile sync preflight, ChatGPT macOS app cache ID discovery, and launch orchestration under `internal/sync/`.
 - FTS query handling in `internal/textnorm/`.
 - public docs and fixture hygiene.
 
 ## Privacy Posture
 
-v0.1 imports local official exports only. It does not make network calls for import, search, SQL, Markdown export, or CrawlBar manifest generation. It does not implement session-token scraping, private product API calls, browser automation, background sync, or cloud storage.
+v0.1 imports local official exports, captured ChatGPT/Claude web detail payload files, bounded live CDP page-context ChatGPT/Claude payloads, ChatGPT macOS app cache conversation IDs as live-web detail seeds, OpenClaw/Codex/Gemini/Claude Code local session files or roots, Cursor `store.db`/`state.vscdb` chat stores or roots, and Hermes `state.db`/session JSON/JSONL stores or roots. It can also run read-only web-sync preflight, launch a dedicated provider browser profile for web sync, write macOS LaunchAgent plists for recurring web sync, and run the aggregate-only live provider smoke documented in `docs/LIVE_PROVIDER_SMOKE.md`. It does not make network calls for file import, sync source import, ChatGPT app cache ID discovery, profile-only sync preflight, search, SQL, Markdown export, LaunchAgent generation, CrawlBar manifest generation, or the local-provider import paths. `sync web --dry-run --cdp-url` and `scripts/live-provider-smoke.sh --mode dry-run` make list-only same-origin provider calls from an already open attached browser page to count candidates unless `--chatgpt-app-cache` is provided, in which case dry-run only counts filename-derived local IDs. Write-capable ChatGPT app-cache-seeded sync fetches those exact details through the same authenticated ChatGPT web page context. It does not implement session-token scraping, browser automation to click export buttons, unattended provider login, or cloud storage.
 
 Private data is protected by:
 
@@ -57,6 +59,7 @@ Private data is protected by:
 - Confirm the module path is `github.com/openclaw/aicrawl`.
 - Confirm the first public release version is `0.1.0`.
 - Run the validation commands in `docs/RELEASE_CHECKLIST.md`.
+- Run `scripts/live-provider-smoke.sh` only when a logged-in ChatGPT/Claude CDP browser is available and report aggregate counts only.
 - Confirm public docs match implemented behavior.
 - Confirm `docs/IMPLEMENTATION_PLAN.md`, `docs/CODEX_GOAL_PROMPT.md`, and private real-export plans are ignored and not required for build or tests.
 - Confirm no real exports, databases, logs, generated Markdown exports, local config, or private transcripts are tracked.
@@ -66,14 +69,14 @@ Private data is protected by:
 
 Future work should stay out of v0.1 unless separately approved:
 
-- local Claude Code transcript ingestion;
+- unattended provider login for ChatGPT/Claude sync;
 - richer attachment extraction;
-- schema migrations beyond v1;
+- schema migrations beyond v3;
 - packaged releases;
 - backup/restore;
 - TUI;
 - embeddings or semantic search;
-- watch/scheduler;
+- watch daemon;
 - mirror or publish flows;
 - enterprise compliance ingestion.
 
