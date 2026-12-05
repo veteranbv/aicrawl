@@ -40,8 +40,6 @@ func defaultRuntimeConfig(app config.App) (config.RuntimeConfig, error) {
 	if err != nil {
 		return config.RuntimeConfig{}, err
 	}
-	// Keep temp-home smoke runs isolated even when the parent shell has XDG_STATE_HOME
-	// pointing at the real user home. Logs are private runtime data, not source data.
 	defaults.LogDir = filepath.Join(defaults.CacheDir, "logs")
 	return defaults, nil
 }

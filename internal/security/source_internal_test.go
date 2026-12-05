@@ -35,6 +35,18 @@ func TestReadJSONSourceRejectsOversizedJSONEntry(t *testing.T) {
 	}
 }
 
+func TestReadJSONSourceRejectsTooManyZipEntries(t *testing.T) {
+	zipPath := filepath.Join(t.TempDir(), "too-many.fixture.zip")
+	writeInternalZipEntries(t, zipPath,
+		internalZipFixtureEntry{Name: "conversations.json", Data: `[]`},
+		internalZipFixtureEntry{Name: "a.json", Data: `[]`},
+		internalZipFixtureEntry{Name: "b.json", Data: `[]`},
+	)
+	if _, err := readJSONSource(zipPath, 2, MaxJSONBytes); err == nil {
+		t.Fatal("readJSONSource accepted a zip over the entry limit")
+	}
+}
+
 func TestReadJSONSourceAllowsExactJSONLimit(t *testing.T) {
 	zipPath := filepath.Join(t.TempDir(), "exact-json.fixture.zip")
 	writeInternalZipEntries(t, zipPath,
