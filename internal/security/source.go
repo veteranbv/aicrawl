@@ -13,8 +13,13 @@ import (
 )
 
 const (
-	MaxZipEntries       = 100_000
-	MaxJSONBytes  int64 = 1 << 40
+	// MaxZipEntries is intentionally high enough for attachment-heavy official
+	// account exports while still bounding malicious archive fan-out.
+	MaxZipEntries = 100_000
+	// MaxJSONBytes is an abuse guard for a single JSON import stream, not a
+	// normal product capacity target. Parser code streams official top-level
+	// conversation arrays instead of buffering up to this size.
+	MaxJSONBytes int64 = 1 << 40
 )
 
 type SourceFile struct {

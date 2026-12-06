@@ -15,6 +15,8 @@ import (
 var unsafeFilenameChars = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
 
 const (
+	// Keep generated Markdown filenames under common 255-byte filesystem limits
+	// while leaving room for provider, title, separators, ID, and extension.
 	maxMarkdownTitleFilenamePart = 80
 	maxMarkdownIDFilenamePart    = 120
 )

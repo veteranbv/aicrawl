@@ -12,6 +12,8 @@ import (
 	"github.com/openclaw/crawlkit/store"
 )
 
+// conversationIterationBatchSize bounds each SQLite result set while iterating
+// every conversation. It is not an archive capacity limit.
 const conversationIterationBatchSize = 512
 
 func (a *Archive) Counts(ctx context.Context) (Counts, error) {
