@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -117,10 +118,7 @@ func importDirectory(ctx context.Context, ar *archive.Archive, root, provider st
 }
 
 func shouldSkipImportSourceError(err error) bool {
-	if err == nil {
-		return false
-	}
-	return strings.Contains(strings.ToLower(err.Error()), "contains no importable")
+	return errors.Is(err, archive.ErrNoImportable)
 }
 
 func skippedImportSourceWarning(action string, index, total int, err error) string {

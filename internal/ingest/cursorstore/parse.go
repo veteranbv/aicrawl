@@ -97,7 +97,7 @@ func parseStore(path string) (archive.Conversation, []string, error) {
 		messages = append(messages, message)
 	}
 	if len(messages) == 0 {
-		return archive.Conversation{}, nil, fmt.Errorf("Cursor store contains no importable visible messages")
+		return archive.Conversation{}, nil, fmt.Errorf("Cursor store contains no importable visible messages: %w", archive.ErrNoImportable)
 	}
 	conversationID := Provider + ":" + rawID
 	for i := range messages {

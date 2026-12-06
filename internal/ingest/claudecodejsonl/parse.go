@@ -82,7 +82,7 @@ func parseReader(r io.Reader, fallbackID string) (archive.Conversation, []string
 		messages = append(messages, message)
 	}
 	if len(messages) == 0 {
-		return archive.Conversation{}, nil, fmt.Errorf("Claude Code JSONL contains no importable messages")
+		return archive.Conversation{}, nil, fmt.Errorf("Claude Code JSONL contains no importable messages: %w", archive.ErrNoImportable)
 	}
 	conversationID := Provider + ":" + rawID
 	for i := range messages {
