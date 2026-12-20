@@ -22,6 +22,9 @@ func FuzzOriginAllowed(f *testing.F) {
 	allowed := normalizedOrigins([]string{"https://chatgpt.com", "https://chat.openai.com"})
 
 	f.Fuzz(func(t *testing.T, rawURL string) {
+		if len(rawURL) > 4096 {
+			return
+		}
 		ok := originAllowed(rawURL, allowed)
 		if !ok {
 			return

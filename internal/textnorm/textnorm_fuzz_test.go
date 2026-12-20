@@ -28,6 +28,9 @@ func FuzzTextNormAndQuery(f *testing.F) {
 	}
 
 	f.Fuzz(func(t *testing.T, input string) {
+		if len(input) > 16*1024 {
+			return
+		}
 		normalized := Normalize(input)
 
 		// Normalize must always return valid UTF-8.

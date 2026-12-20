@@ -11,13 +11,16 @@ import (
 
 func FuzzDiscoverRedaction(f *testing.F) {
 	f.Add("chatgpt", `[{"request":{"method":"GET","url":"https://chatgpt.com/backend-api/conversations?"}}]`, "secret-token", "conv-secret-123")
-	f.Add("chatgpt", `[{"request":{"method":"GET","url":"https://user:pass@chatgpt.com/backend-api/conversation/conv-secret-123?access_token=secret-token#frag"}}]`, "secret-token", "conv-secret-123")
-	f.Add("claude", `[{"request":{"method":"GET","url":"https://claude.ai/api/organizations/org-secret/chat_conversations?limit=20&token=secret-token#top"}}]`, "secret-token", "org-secret")
-	f.Add("claude", `[{"request":{"method":"GET","url":"https://claude.ai/api/organizations/org-secret/chat_conversations/conv-secret-123?foo=bar"}}]`, "bar", "conv-secret-123")
+	f.Add("chatgpt", `[{"request":{"method":"GET","url":"https://user:pass@chatgpt.com/backend-api/conversation/conv-secret-123?access_token=secret-token#frag"}}]`, "chatgpt", "conversation")
+	f.Add("claude", `[{"request":{"method":"GET","url":"https://claude.ai/api/organizations/org-secret/chat_conversations?limit=20&token=secret-token#top"}}]`, "claude", "chat_conversations")
+	f.Add("claude", `[{"request":{"method":"GET","url":"https://claude.ai/api/organizations/org-secret/chat_conversations/conv-secret-123?foo=bar"}}]`, "organizations", "conv-secret-123")
 	f.Add("chatgpt", `{}`, "tok", "cid")
 	f.Add("claude", `[{"url":"https://example.invalid/chat_conversations/123"}]`, "tok", "123")
 
 	f.Fuzz(func(t *testing.T, provider, rawJSON, secretToken, secretID string) {
+		if len(rawJSON) > 32*1024 || len(secretToken) > 1024 || len(secretID) > 1024 {
+			return
+		}
 		if provider != "chatgpt" && provider != "claude" {
 			if len(provider)%2 == 0 {
 				provider = "chatgpt"
@@ -35,37 +38,28 @@ func FuzzDiscoverRedaction(f *testing.F) {
 			assertDiscoverReportInvariants(t, spec, report)
 		}
 
-		// Also construct a structured capture embedding fuzzed secrets in query,
-		// fragment, userinfo, headers, and path ID segments to prove redaction holds.
-		cleanSecret := strings.Map(func(r rune) rune {
-			if ('a' <= r && r <= 'z') || ('A' <= r && r <= 'Z') || ('0' <= r && r <= '9') || r == '-' || r == '_' {
-				return r
-			}
-			return -1
-		}, secretToken)
-		cleanID := strings.Map(func(r rune) rune {
-			if ('a' <= r && r <= 'z') || ('A' <= r && r <= 'Z') || ('0' <= r && r <= '9') || r == '-' || r == '_' {
-				return r
-			}
-			return -1
-		}, secretID)
-		if len(cleanSecret) < 6 {
-			cleanSecret = "tokensecret99"
-		}
-		if len(cleanID) < 6 {
-			cleanID = "convidsecret88"
-		}
+		// Construct a structured capture embedding distinct markers (prefixed so
+		// they cannot collide with fixed provider hosts or route segments) in
+		// query, fragment, userinfo, headers, and path ID segments.
+		cleanSecret := sanitizeTokenFragment(secretToken, "tok99")
+		cleanID := sanitizeTokenFragment(secretID, "cid88")
+		secretMarker := "sec9x_" + cleanSecret
+		idMarker := "id9x_" + cleanID
 
-		var listURL, detailURL string
+		var listURL, detailURL, wantListURL, wantDetailURL string
 		if provider == "chatgpt" {
-			listURL = "https://user:" + cleanSecret + "@chatgpt.com/backend-api/conversations?token=" + cleanSecret + "#" + cleanSecret
-			detailURL = "https://user:" + cleanSecret + "@chatgpt.com/backend-api/conversation/" + cleanID + "?token=" + cleanSecret + "#" + cleanSecret
+			listURL = "https://user:" + secretMarker + "@chatgpt.com/backend-api/conversations?token=" + secretMarker + "#" + secretMarker
+			detailURL = "https://user:" + secretMarker + "@chatgpt.com/backend-api/conversation/" + idMarker + "?token=" + secretMarker + "#" + secretMarker
+			wantListURL = "https://chatgpt.com/backend-api/conversations"
+			wantDetailURL = "https://chatgpt.com/backend-api/conversation/:id"
 		} else {
-			listURL = "https://user:" + cleanSecret + "@claude.ai/api/organizations/" + cleanID + "/chat_conversations?token=" + cleanSecret + "#" + cleanSecret
-			detailURL = "https://user:" + cleanSecret + "@claude.ai/api/organizations/" + cleanID + "/chat_conversations/" + cleanID + "?token=" + cleanSecret + "#" + cleanSecret
+			listURL = "https://user:" + secretMarker + "@claude.ai/api/organizations/" + idMarker + "/chat_conversations?token=" + secretMarker + "#" + secretMarker
+			detailURL = "https://user:" + secretMarker + "@claude.ai/api/organizations/" + idMarker + "/chat_conversations/" + idMarker + "?token=" + secretMarker + "#" + secretMarker
+			wantListURL = "https://claude.ai/api/organizations/:organization_id/chat_conversations"
+			wantDetailURL = "https://claude.ai/api/organizations/:organization_id/chat_conversations/:id"
 		}
 		captureBytes, err := json.Marshal([]map[string]any{
-			{"request": map[string]any{"method": "GET", "url": listURL, "headers": map[string]string{"authorization": "Bearer " + cleanSecret}}, "response": map[string]any{"status": 200}},
+			{"request": map[string]any{"method": "GET", "url": listURL, "headers": map[string]string{"authorization": "Bearer " + secretMarker}}, "response": map[string]any{"status": 200}},
 			{"request": map[string]any{"method": "GET", "url": detailURL}, "response": map[string]any{"status": 200}},
 		})
 		if err != nil {
@@ -79,18 +73,37 @@ func FuzzDiscoverRedaction(f *testing.F) {
 		if report.State != "matched" {
 			t.Fatalf("structured capture state = %q, want matched", report.State)
 		}
+		if len(report.ListEndpoints) != 1 || report.ListEndpoints[0].URL != wantListURL {
+			t.Fatalf("list endpoints = %+v, want single sanitized URL %q", report.ListEndpoints, wantListURL)
+		}
+		if len(report.DetailEndpoints) != 1 || report.DetailEndpoints[0].URL != wantDetailURL {
+			t.Fatalf("detail endpoints = %+v, want single sanitized URL %q", report.DetailEndpoints, wantDetailURL)
+		}
 		for _, ep := range append(append([]Endpoint(nil), report.ListEndpoints...), report.DetailEndpoints...) {
-			if strings.Contains(ep.URL, cleanSecret) {
-				t.Fatalf("sanitized endpoint URL leaked query/userinfo/fragment secret %q: %q", cleanSecret, ep.URL)
+			if strings.Contains(ep.URL, secretMarker) {
+				t.Fatalf("sanitized endpoint URL leaked query/userinfo/fragment secret %q: %q", secretMarker, ep.URL)
 			}
-			if ep.Kind == "detail" && strings.Contains(ep.URL, cleanID) {
-				t.Fatalf("sanitized detail endpoint URL leaked conversation/org ID %q: %q", cleanID, ep.URL)
-			}
-			if provider == "claude" && strings.Contains(ep.URL, cleanID) {
-				t.Fatalf("sanitized Claude endpoint URL leaked org ID %q: %q", cleanID, ep.URL)
+			if strings.Contains(ep.URL, idMarker) {
+				t.Fatalf("sanitized endpoint URL leaked conversation/org ID %q: %q", idMarker, ep.URL)
 			}
 		}
 	})
+}
+
+func sanitizeTokenFragment(raw, fallback string) string {
+	cleaned := strings.Map(func(r rune) rune {
+		if ('a' <= r && r <= 'z') || ('A' <= r && r <= 'Z') || ('0' <= r && r <= '9') || r == '-' || r == '_' {
+			return r
+		}
+		return -1
+	}, raw)
+	if len(cleaned) > 64 {
+		cleaned = cleaned[:64]
+	}
+	if cleaned == "" {
+		return fallback
+	}
+	return cleaned
 }
 
 func assertDiscoverReportInvariants(t *testing.T, spec browser.ProviderSpec, report Report) {

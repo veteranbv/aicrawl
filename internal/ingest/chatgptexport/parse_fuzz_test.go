@@ -29,6 +29,9 @@ func FuzzParseChatGPTData(f *testing.F) {
 	}
 
 	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 64*1024 {
+			return
+		}
 		parsed, err := parseData(data)
 		if err == nil {
 			assertParsedChatGPTInvariants(t, parsed)

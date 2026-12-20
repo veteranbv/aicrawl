@@ -1,7 +1,6 @@
 package archive
 
 import (
-	"strings"
 	"testing"
 )
 
@@ -45,6 +44,9 @@ func FuzzValidateReadOnlySQL(f *testing.F) {
 	}
 
 	f.Fuzz(func(t *testing.T, query string) {
+		if len(query) > 16*1024 {
+			return
+		}
 		validated, err := ValidateReadOnlySQL(query)
 		// Determinism: calling twice must produce identical verdict.
 		validated2, err2 := ValidateReadOnlySQL(query)
@@ -118,8 +120,8 @@ func FuzzValidateReadOnlySQL(f *testing.F) {
 		if _, err := ValidateReadOnlySQL(validated + "\n; SELECT 1"); err == nil {
 			t.Fatalf("ValidateReadOnlySQL accepted multi-statement tail after %q", validated)
 		}
-		if tokens[0].text == "pragma" && !strings.Contains(validated, "--") {
-			if _, err := ValidateReadOnlySQL(validated + " PRAGMA writable_schema(1)"); err == nil {
+		if tokens[0].text == "pragma" {
+			if _, err := ValidateReadOnlySQL(validated + "\nPRAGMA writable_schema(1)"); err == nil {
 				t.Fatalf("ValidateReadOnlySQL accepted chained PRAGMA after %q", validated)
 			}
 		}

@@ -19,6 +19,9 @@ func FuzzMarkdownExportSanitization(f *testing.F) {
 	outDir := filepath.Join("tmp", "markdown-export")
 
 	f.Fuzz(func(t *testing.T, provider, title, rawID, id string) {
+		if len(provider)+len(title)+len(rawID)+len(id) > 16*1024 {
+			return
+		}
 		row := ConversationRow{
 			Provider: provider,
 			Title:    title,

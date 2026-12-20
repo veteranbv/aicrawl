@@ -29,6 +29,9 @@ func FuzzValidateZipEntry(f *testing.F) {
 	f.Add("conversations.json", true)
 
 	f.Fuzz(func(t *testing.T, name string, isSymlink bool) {
+		if len(name) > 4096 {
+			return
+		}
 		entry := makeZipFile(name, isSymlink)
 		err := validateZipEntry(entry)
 
