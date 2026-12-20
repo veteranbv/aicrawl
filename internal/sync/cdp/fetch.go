@@ -230,6 +230,9 @@ func resolveWebSocketURL(ctx context.Context, httpClient *http.Client, opts Opti
 	if err != nil {
 		return "", err
 	}
+	if opened.URL != "" && !originAllowed(opened.URL, origins) {
+		return "", fmt.Errorf("refusing CDP target for origin outside provider allowlist")
+	}
 	if opened.WebSocketDebuggerURL != "" {
 		return opened.WebSocketDebuggerURL, nil
 	}
@@ -281,16 +284,19 @@ func openTarget(ctx context.Context, httpClient *http.Client, endpoint *url.URL,
 		if err != nil {
 			return targetInfo{}, fmt.Errorf("open CDP target: %w", err)
 		}
-		defer resp.Body.Close()
 		if resp.StatusCode == http.StatusMethodNotAllowed && method == http.MethodPut {
+			_ = resp.Body.Close()
 			continue
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			_ = resp.Body.Close()
 			return targetInfo{}, fmt.Errorf("open CDP target returned HTTP status %d", resp.StatusCode)
 		}
 		var target targetInfo
-		if err := json.NewDecoder(resp.Body).Decode(&target); err != nil {
-			return targetInfo{}, fmt.Errorf("decode opened CDP target: %w", err)
+		decodeErr := json.NewDecoder(resp.Body).Decode(&target)
+		_ = resp.Body.Close()
+		if decodeErr != nil {
+			return targetInfo{}, fmt.Errorf("decode opened CDP target: %w", decodeErr)
 		}
 		return target, nil
 	}
@@ -323,7 +329,10 @@ func originAllowed(raw string, origins []string) bool {
 
 func originOf(raw string) string {
 	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+	if err != nil || parsed.Host == "" || parsed.OmitHost || parsed.Opaque != "" || parsed.User != nil {
+		return ""
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
 		return ""
 	}
 	return parsed.Scheme + "://" + parsed.Host

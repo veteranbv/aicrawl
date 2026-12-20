@@ -1,0 +1,64 @@
+name: Property Explore
+
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+    inputs:
+      fuzztime:
+        description: 'Per-target Go fuzz duration (for example 30s or 60s)'
+        required: false
+        default: '30s'
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: property-explore-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz-explore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run deterministic seed replay with race detector
+        run: GOWORK=off go test -race -count=1 ./...
+      - name: Run extended Go fuzz exploration
+        shell: bash
+        env:
+          INPUT_FUZZTIME: ${{ inputs.fuzztime }}
+        run: |
+          set -euo pipefail
+          fuzztime="${INPUT_FUZZTIME:-30s}"
+          if [[ ! "${fuzztime}" =~ ^[1-9][0-9]*s$ ]]; then
+            echo "Invalid fuzztime '${fuzztime}': expected positive seconds such as 30s" >&2
+            exit 2
+          fi
+          targets=(
+            "./internal/archive:FuzzValidateReadOnlySQL"
+            "./internal/archive:FuzzMarkdownExportSanitization"
+            "./internal/security:FuzzValidateZipEntry"
+            "./internal/textnorm:FuzzTextNormAndQuery"
+            "./internal/sync/webdiscover:FuzzDiscoverRedaction"
+            "./internal/ingest/chatgptexport:FuzzParseChatGPTData"
+            "./internal/sync/cdp:FuzzOriginAllowed"
+          )
+          ran=0
+          for entry in "${targets[@]}"; do
+            pkg="${entry%%:*}"
+            fn="${entry#*:}"
+            echo "Exploring ${pkg} (${fn}) for ${fuzztime}..."
+            GOWORK=off go test -run='^$' -fuzz="^${fn}\$" -fuzztime="${fuzztime}" "${pkg}"
+            ran=$((ran + 1))
+          done
+          test "${ran}" -eq "${#targets[@]}"

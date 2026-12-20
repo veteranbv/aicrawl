@@ -181,6 +181,78 @@ func TestFetchLiveSkipsInaccessibleClaudeDetails(t *testing.T) {
 	}
 }
 
+func TestFetchLivePaginationDoesNotSkipOffsetWhenLimitBelowPageSize(t *testing.T) {
+	result, err := FetchLiveWithCursor(context.Background(), fakeStatusFetcher{
+		"https://claude.ai/api/organizations": {Status: 200, Body: []byte(`[{"uuid":"org-1"}]`)},
+		"https://claude.ai/api/organizations/org-1/chat_conversations?limit=3&offset=0": {
+			Status: 200,
+			Body:   []byte(`{"chat_conversations":[{"uuid":"c0"},{"uuid":"c1"},{"uuid":"c2"}]}`),
+		},
+		"https://claude.ai/api/organizations/org-1/chat_conversations/c0": {Status: 200, Body: []byte(claudeDetail("c0", "zero"))},
+		"https://claude.ai/api/organizations/org-1/chat_conversations/c1": {Status: 200, Body: []byte(claudeDetail("c1", "one"))},
+		"https://claude.ai/api/organizations/org-1/chat_conversations/c2": {Status: 403, Body: []byte(`{}`)},
+		"https://claude.ai/api/organizations/org-1/chat_conversations?limit=2&offset=3": {
+			Status: 200,
+			Body:   []byte(`{"chat_conversations":[{"uuid":"c3"},{"uuid":"c4"}]}`),
+		},
+		"https://claude.ai/api/organizations/org-1/chat_conversations/c3": {Status: 404, Body: []byte(`{}`)},
+		"https://claude.ai/api/organizations/org-1/chat_conversations/c4": {Status: 410, Body: []byte(`{}`)},
+		"https://claude.ai/api/organizations/org-1/chat_conversations?limit=2&offset=5": {
+			Status: 200,
+			Body:   []byte(`{"chat_conversations":[{"uuid":"c5"}]}`),
+		},
+		"https://claude.ai/api/organizations/org-1/chat_conversations/c5": {Status: 200, Body: []byte(claudeDetail("c5", "five"))},
+	}, LiveOptions{MaxConversations: 4, PageSize: 3})
+	if err != nil {
+		t.Fatalf("FetchLiveWithCursor pagination: %v", err)
+	}
+	if result.FetchedConversations != 3 {
+		t.Fatalf("fetched = %d, want 3 (c0, c1, c5)", result.FetchedConversations)
+	}
+}
+
+func TestFetchLiveCursorDoesNotRegressOrAdvancePastCap(t *testing.T) {
+	noChange, err := FetchLiveWithCursor(context.Background(), fakeStatusFetcher{
+		"https://claude.ai/api/organizations": {Status: 200, Body: []byte(`[{"uuid":"org-1"}]`)},
+		"https://claude.ai/api/organizations/org-1/chat_conversations?limit=2&offset=0": {
+			Status: 200,
+			Body:   []byte(`{"chat_conversations":[{"uuid":"c-old","updated_at":"2025-10-09T08:53:20.000000Z"}]}`),
+		},
+	}, LiveOptions{MaxConversations: 2, PageSize: 2, CursorAfter: "2025-10-09T09:00:00.000000000Z"})
+	if err != nil {
+		t.Fatalf("FetchLiveWithCursor older list: %v", err)
+	}
+	if !noChange.NoChanges || noChange.Cursor.At != "2025-10-09T09:00:00.000000000Z" {
+		t.Fatalf("cursor regressed: %+v", noChange.Cursor)
+	}
+
+	capped, err := FetchLiveWithCursor(context.Background(), fakeStatusFetcher{
+		"https://claude.ai/api/organizations": {Status: 200, Body: []byte(`[{"uuid":"org-1"}]`)},
+		"https://claude.ai/api/organizations/org-1/chat_conversations?limit=1&offset=0": {
+			Status: 200,
+			Body:   []byte(`{"chat_conversations":[{"uuid":"c1","updated_at":"2025-10-09T08:54:20.000000Z"},{"uuid":"c2","updated_at":"2025-10-09T11:00:00.000000Z"}]}`),
+		},
+		"https://claude.ai/api/organizations/org-1/chat_conversations/c1": {
+			Status: 200,
+			Body:   []byte(claudeDetail("c1", "one")),
+		},
+	}, LiveOptions{MaxConversations: 1, PageSize: 2})
+	if err != nil {
+		t.Fatalf("FetchLiveWithCursor capped: %v", err)
+	}
+	if capped.Cursor.At != "2025-10-09T08:54:20.000000000Z" {
+		t.Fatalf("cursor poisoned by unfetched cap-skipped item: got %q", capped.Cursor.At)
+	}
+}
+
+func TestTimestampRawRejectsNonFiniteFloats(t *testing.T) {
+	for _, raw := range []string{`"NaN"`, `"Inf"`, `"-Inf"`, `"+Infinity"`, `"1e300"`, `1e300`} {
+		if got := timestampRaw(json.RawMessage(raw)); got != "" {
+			t.Fatalf("timestampRaw(%s) = %q, want empty", raw, got)
+		}
+	}
+}
+
 func claudeDetail(id, text string) string {
 	return `{
   "uuid": "` + id + `",

@@ -350,3 +350,40 @@ func TestSessionFetchAcceptsResponseAboveLibraryReadLimit(t *testing.T) {
 		t.Fatalf("status = %d, body length = %d, want 200 and %d", resp.Status, len(resp.Body), len(body))
 	}
 }
+
+func TestOpenRejectsOpenedTargetOutsideAllowedOrigins(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/json/list":
+			_ = json.NewEncoder(w).Encode([]map[string]any{})
+		case "/json/new":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"type":                 "page",
+				"url":                  "https://evil.example/",
+				"webSocketDebuggerUrl": "ws://127.0.0.1:9999/devtools/page/evil",
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	_, err := Open(context.Background(), Options{
+		Endpoint:       server.URL,
+		HomeURL:        "https://chatgpt.com/",
+		AllowedOrigins: []string{"https://chatgpt.com"},
+	})
+	if err == nil || !strings.Contains(err.Error(), "outside provider allowlist") {
+		t.Fatalf("Open error = %v, want allowlist rejection for foreign opened target", err)
+	}
+}
+
+func TestSessionFetchRejectsUserinfoInURL(t *testing.T) {
+	allowed := normalizedOrigins([]string{"https://chatgpt.com"})
+	if originAllowed("https://attacker@chatgpt.com/backend-api/conversations", allowed) {
+		t.Fatalf("originAllowed accepted URL with userinfo")
+	}
+	if originAllowed("https://user:pass@chatgpt.com/backend-api/conversations", allowed) {
+		t.Fatalf("originAllowed accepted URL with user:pass")
+	}
+}

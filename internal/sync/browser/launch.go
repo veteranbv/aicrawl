@@ -88,16 +88,24 @@ func LaunchProfile(ctx context.Context, opts LaunchOptions) (LaunchResult, error
 	if err := cmd.Start(); err != nil {
 		return LaunchResult{}, fmt.Errorf("launch browser: %w", err)
 	}
+	exited := make(chan error, 1)
 	go func() {
-		_ = cmd.Wait()
+		exited <- cmd.Wait()
 	}()
 	wait := opts.Wait
 	if wait <= 0 {
 		wait = defaultLaunchWait
 	}
-	endpoint, port, err := waitForLaunchEndpoint(ctx, profilePath, opts.RemoteDebuggingPort, wait)
+	endpoint, port, alreadyExited, err := waitForLaunchEndpoint(ctx, profilePath, opts.RemoteDebuggingPort, wait, exited)
 	if err != nil {
-		_ = cmd.Process.Kill()
+		if !alreadyExited {
+			select {
+			case <-exited:
+			default:
+				_ = cmd.Process.Kill()
+				<-exited
+			}
+		}
 		return LaunchResult{}, err
 	}
 	return LaunchResult{
@@ -181,13 +189,18 @@ func browserCandidates(value string) []string {
 	return candidates
 }
 
-func waitForLaunchEndpoint(ctx context.Context, profilePath string, requestedPort int, wait time.Duration) (string, int, error) {
+func waitForLaunchEndpoint(ctx context.Context, profilePath string, requestedPort int, wait time.Duration, exited <-chan error) (string, int, bool, error) {
 	deadline := time.Now().Add(wait)
 	var lastErr error
 	for time.Now().Before(deadline) {
 		select {
 		case <-ctx.Done():
-			return "", 0, ctx.Err()
+			return "", 0, false, ctx.Err()
+		case exitErr := <-exited:
+			if exitErr != nil {
+				return "", 0, true, fmt.Errorf("browser exited before exposing a ready CDP endpoint: %w", exitErr)
+			}
+			return "", 0, true, fmt.Errorf("browser exited before exposing a ready CDP endpoint")
 		default:
 		}
 		port := requestedPort
@@ -195,7 +208,11 @@ func waitForLaunchEndpoint(ctx context.Context, profilePath string, requestedPor
 			discovered, err := readDevToolsPort(filepath.Join(profilePath, "DevToolsActivePort"))
 			if err != nil {
 				lastErr = err
-				time.Sleep(150 * time.Millisecond)
+				if exitedEarly, exitErr := waitPollInterval(ctx, 150*time.Millisecond, exited); exitedEarly {
+					return "", 0, true, exitErr
+				} else if exitErr != nil {
+					return "", 0, false, exitErr
+				}
 				continue
 			}
 			port = discovered
@@ -203,15 +220,43 @@ func waitForLaunchEndpoint(ctx context.Context, profilePath string, requestedPor
 		endpoint := fmt.Sprintf("http://127.0.0.1:%d", port)
 		if err := probeCDPEndpoint(ctx, endpoint); err != nil {
 			lastErr = err
-			time.Sleep(150 * time.Millisecond)
+			if exitedEarly, exitErr := waitPollInterval(ctx, 150*time.Millisecond, exited); exitedEarly {
+				return "", 0, true, exitErr
+			} else if exitErr != nil {
+				return "", 0, false, exitErr
+			}
 			continue
 		}
-		return endpoint, port, nil
+		return endpoint, port, false, nil
+	}
+	select {
+	case exitErr := <-exited:
+		if exitErr != nil {
+			return "", 0, true, fmt.Errorf("browser exited before exposing a ready CDP endpoint: %w", exitErr)
+		}
+		return "", 0, true, fmt.Errorf("browser exited before exposing a ready CDP endpoint")
+	default:
 	}
 	if lastErr != nil {
-		return "", 0, fmt.Errorf("browser did not expose a ready CDP endpoint: %w", lastErr)
+		return "", 0, false, fmt.Errorf("browser did not expose a ready CDP endpoint: %w", lastErr)
 	}
-	return "", 0, fmt.Errorf("browser did not expose a ready CDP endpoint")
+	return "", 0, false, fmt.Errorf("browser did not expose a ready CDP endpoint")
+}
+
+func waitPollInterval(ctx context.Context, interval time.Duration, exited <-chan error) (bool, error) {
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false, ctx.Err()
+	case exitErr := <-exited:
+		if exitErr != nil {
+			return true, fmt.Errorf("browser exited before exposing a ready CDP endpoint: %w", exitErr)
+		}
+		return true, fmt.Errorf("browser exited before exposing a ready CDP endpoint")
+	case <-timer.C:
+		return false, nil
+	}
 }
 
 func readDevToolsPort(path string) (int, error) {
@@ -224,7 +269,7 @@ func readDevToolsPort(path string) (int, error) {
 		return 0, fmt.Errorf("DevToolsActivePort is empty")
 	}
 	port, err := strconv.Atoi(strings.TrimSpace(lines[0]))
-	if err != nil || port <= 0 {
+	if err != nil || port <= 0 || port > 65535 {
 		return 0, fmt.Errorf("DevToolsActivePort has invalid port")
 	}
 	return port, nil

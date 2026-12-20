@@ -919,14 +919,18 @@ func contractWriteError(state string) error {
 }
 
 func syncWebSource(ctx context.Context, ar *archive.Archive, path, provider string) (archive.ImportStats, error) {
+	return syncWebSourceWithSync(ctx, ar, path, provider, archive.SyncCursor{}, nil)
+}
+
+func syncWebSourceWithSync(ctx context.Context, ar *archive.Archive, path, provider string, cursor archive.SyncCursor, statuses []archive.ConversationSyncStatus) (archive.ImportStats, error) {
 	switch provider {
 	case chatgptweb.Provider:
-		return ar.ImportStream(ctx, path, chatgptweb.Provider, chatgptweb.SourceKind, func(emit archive.ConversationEmitter) error {
+		return ar.ImportStreamWithSync(ctx, path, chatgptweb.Provider, chatgptweb.SourceKind, cursor, statuses, func(emit archive.ConversationEmitter) error {
 			_, err := chatgptweb.StreamFile(path, emit)
 			return err
 		})
 	case claudeweb.Provider:
-		return ar.ImportStream(ctx, path, claudeweb.Provider, claudeweb.SourceKind, func(emit archive.ConversationEmitter) error {
+		return ar.ImportStreamWithSync(ctx, path, claudeweb.Provider, claudeweb.SourceKind, cursor, statuses, func(emit archive.ConversationEmitter) error {
 			_, err := claudeweb.StreamFile(path, emit)
 			return err
 		})
@@ -993,13 +997,10 @@ func syncWebLive(ctx context.Context, ar *archive.Archive, rt runtime, provider 
 		return archive.ImportStats{}, err
 	}
 	if noChanges {
-		if err := ar.RecordConversationSyncStatuses(ctx, syncStatuses); err != nil {
-			return archive.ImportStats{}, err
-		}
 		if cursor.Kind == "" && cursorAfter != "" {
 			cursor = archive.SyncCursor{Kind: "provider_updated_at", Value: cursorAfter, At: cursorAfter}
 		}
-		if err := ar.UpdateSyncCursor(ctx, spec.SourceKind, cursor); err != nil {
+		if err := ar.RecordWebSyncNoChanges(ctx, spec.SourceKind, cursor, syncStatuses); err != nil {
 			return archive.ImportStats{}, err
 		}
 		return webNoChangeStats(provider, spec.SourceKind, warnings), nil
@@ -1009,19 +1010,11 @@ func syncWebLive(ctx context.Context, ar *archive.Archive, rt runtime, provider 
 		return archive.ImportStats{}, err
 	}
 	defer cleanup()
-	stats, err := syncWebSource(ctx, ar, tempPath, provider)
+	stats, err := syncWebSourceWithSync(ctx, ar, tempPath, provider, cursor, syncStatuses)
 	if err != nil {
 		return archive.ImportStats{}, err
 	}
 	stats.Warnings = append(stats.Warnings, warnings...)
-	if cursor.Kind != "" {
-		if err := ar.UpdateSyncCursor(ctx, spec.SourceKind, cursor); err != nil {
-			return archive.ImportStats{}, err
-		}
-	}
-	if err := ar.RecordConversationSyncStatuses(ctx, syncStatuses); err != nil {
-		return archive.ImportStats{}, err
-	}
 	return stats, nil
 }
 

@@ -75,7 +75,7 @@ func InspectLive(ctx context.Context, fetcher Fetcher, opts LiveOptions) (LiveIn
 	pageSize := bounded(opts.PageSize, defaultPageSize, 1, 100)
 	seen := map[string]bool{}
 	inspection := LiveInspection{}
-	for offset := 0; inspection.CandidateConversations < maxConversations; offset += pageSize {
+	for offset := 0; inspection.CandidateConversations < maxConversations; {
 		limit := min(pageSize, maxConversations-inspection.CandidateConversations)
 		listURL := fmt.Sprintf("%s/backend-api/conversations?offset=%d&limit=%d&order=updated", chatGPTOrigin, offset, limit)
 		listResp, err := fetcher.Fetch(ctx, listURL)
@@ -106,6 +106,7 @@ func InspectLive(ctx context.Context, fetcher Fetcher, opts LiveOptions) (LiveIn
 		if newCandidates == 0 || len(ids) < limit {
 			break
 		}
+		offset += limit
 	}
 	return inspection, nil
 }
@@ -127,14 +128,14 @@ func FetchLiveWithCursor(ctx context.Context, fetcher Fetcher, opts LiveOptions)
 	}
 	maxConversations := bounded(opts.MaxConversations, defaultMaxConversations, 1, 1000)
 	if len(opts.SeedConversationIDs) > 0 {
-		return fetchSeededDetails(ctx, fetcher, limitedUniqueIDs(opts.SeedConversationIDs, maxConversations))
+		return fetchSeededDetails(ctx, fetcher, limitedUniqueIDs(opts.SeedConversationIDs, maxConversations), opts.CursorAfter)
 	}
 	pageSize := bounded(opts.PageSize, defaultPageSize, 1, 100)
 	var conversations []json.RawMessage
 	seen := map[string]bool{}
 	result := LiveResult{}
-	maxObservedAt := ""
-	for offset := 0; len(conversations) < maxConversations; offset += pageSize {
+	maxObservedAt := opts.CursorAfter
+	for offset := 0; len(conversations) < maxConversations; {
 		limit := min(pageSize, maxConversations-len(conversations))
 		listURL := fmt.Sprintf("%s/backend-api/conversations?offset=%d&limit=%d&order=updated", chatGPTOrigin, offset, limit)
 		listResp, err := fetcher.Fetch(ctx, listURL)
@@ -154,15 +155,15 @@ func FetchLiveWithCursor(ctx context.Context, fetcher Fetcher, opts LiveOptions)
 		stopAfterPage := false
 		newCandidates := 0
 		for _, item := range items {
-			if item.UpdatedAt != "" && item.UpdatedAt > maxObservedAt {
-				maxObservedAt = item.UpdatedAt
-			}
 			if item.ID == "" || seen[item.ID] || len(conversations) >= maxConversations {
 				continue
 			}
 			seen[item.ID] = true
 			newCandidates++
 			result.CandidateConversations++
+			if item.UpdatedAt != "" && item.UpdatedAt > maxObservedAt {
+				maxObservedAt = item.UpdatedAt
+			}
 			if opts.CursorAfter != "" && item.UpdatedAt != "" && item.UpdatedAt <= opts.CursorAfter {
 				stopAfterPage = true
 				continue
@@ -191,6 +192,7 @@ func FetchLiveWithCursor(ctx context.Context, fetcher Fetcher, opts LiveOptions)
 		if stopAfterPage || newCandidates == 0 || len(items) < limit {
 			break
 		}
+		offset += limit
 	}
 	if maxObservedAt != "" {
 		result.Cursor = LiveCursor{
@@ -215,10 +217,10 @@ func FetchLiveWithCursor(ctx context.Context, fetcher Fetcher, opts LiveOptions)
 	return result, nil
 }
 
-func fetchSeededDetails(ctx context.Context, fetcher Fetcher, ids []string) (LiveResult, error) {
+func fetchSeededDetails(ctx context.Context, fetcher Fetcher, ids []string, cursorAfter string) (LiveResult, error) {
 	result := LiveResult{CandidateConversations: len(ids)}
 	var conversations []json.RawMessage
-	maxObservedAt := ""
+	maxObservedAt := cursorAfter
 	for _, id := range ids {
 		detailURL := chatGPTOrigin + "/backend-api/conversation/" + url.PathEscape(id)
 		detailResp, err := fetcher.Fetch(ctx, detailURL)
@@ -359,8 +361,9 @@ func timestampRaw(raw json.RawMessage) string {
 	var number json.Number
 	if err := json.Unmarshal(raw, &number); err == nil {
 		if parsed, err := strconv.ParseFloat(number.String(), 64); err == nil {
-			sec, frac := math.Modf(parsed)
-			return timefmt.FormatUTC(time.Unix(int64(sec), int64(frac*1e9)))
+			if formatted, ok := formatUnixFloat(parsed); ok {
+				return formatted
+			}
 		}
 	}
 	var value string
@@ -368,8 +371,10 @@ func timestampRaw(raw json.RawMessage) string {
 		return ""
 	}
 	if parsedNumber, err := strconv.ParseFloat(value, 64); err == nil {
-		sec, frac := math.Modf(parsedNumber)
-		return timefmt.FormatUTC(time.Unix(int64(sec), int64(frac*1e9)))
+		if formatted, ok := formatUnixFloat(parsedNumber); ok {
+			return formatted
+		}
+		return ""
 	}
 	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02T15:04:05.000000Z"} {
 		if parsed, err := time.Parse(layout, value); err == nil {
@@ -377,6 +382,18 @@ func timestampRaw(raw json.RawMessage) string {
 		}
 	}
 	return ""
+}
+
+func formatUnixFloat(value float64) (string, bool) {
+	const (
+		minUnixSeconds = -62135596800.0 // 0001-01-01T00:00:00Z
+		maxUnixSeconds = 253402300799.0 // 9999-12-31T23:59:59Z
+	)
+	if math.IsNaN(value) || math.IsInf(value, 0) || value < minUnixSeconds || value > maxUnixSeconds {
+		return "", false
+	}
+	sec, frac := math.Modf(value)
+	return timefmt.FormatUTC(time.Unix(int64(sec), int64(frac*1e9))), true
 }
 
 func extractArray(payload any, keys ...string) []json.RawMessage {

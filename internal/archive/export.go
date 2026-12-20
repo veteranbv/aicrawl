@@ -17,8 +17,9 @@ var unsafeFilenameChars = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
 const (
 	// Keep generated Markdown filenames under common 255-byte filesystem limits
 	// while leaving room for provider, title, separators, ID, and extension.
-	maxMarkdownTitleFilenamePart = 80
-	maxMarkdownIDFilenamePart    = 120
+	maxMarkdownProviderFilenamePart = 32
+	maxMarkdownTitleFilenamePart    = 80
+	maxMarkdownIDFilenamePart       = 120
 )
 
 func (a *Archive) ExportMarkdown(ctx context.Context, outDir, provider string) (int, error) {
@@ -210,6 +211,14 @@ func renderConversationMarkdown(conversation ConversationRow, messages []Message
 }
 
 func markdownFilename(conversation ConversationRow) string {
+	provider := safeFilenamePart(strings.ToLower(conversation.Provider), "provider")
+	if len(provider) > maxMarkdownProviderFilenamePart {
+		provider = strings.Trim(provider[:maxMarkdownProviderFilenamePart], "-_.")
+		if provider == "" {
+			provider = "provider"
+		}
+	}
+
 	title := strings.ToLower(conversation.Title)
 	if title == "" {
 		title = conversation.RawID
@@ -217,13 +226,16 @@ func markdownFilename(conversation ConversationRow) string {
 	title = safeFilenamePart(title, "conversation")
 	if len(title) > maxMarkdownTitleFilenamePart {
 		title = strings.Trim(title[:maxMarkdownTitleFilenamePart], "-_.")
+		if title == "" {
+			title = "conversation"
+		}
 	}
 
 	idPart := safeFilenamePart(conversation.ID, "conversation")
 	if len(idPart) > maxMarkdownIDFilenamePart {
 		idPart = hashFilenamePart(conversation.ID)
 	}
-	return conversation.Provider + "-" + title + "-" + idPart + ".md"
+	return provider + "-" + title + "-" + idPart + ".md"
 }
 
 func safeFilenamePart(value, fallback string) string {
@@ -241,5 +253,8 @@ func hashFilenamePart(value string) string {
 }
 
 func escapeMarkdownHeading(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", " ")
+	s = strings.ReplaceAll(s, "\r", " ")
+	s = strings.ReplaceAll(s, "\n", " ")
 	return strings.ReplaceAll(s, "#", "\\#")
 }

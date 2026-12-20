@@ -144,3 +144,40 @@ func TestLaunchProfileReusesExistingProfileEndpoint(t *testing.T) {
 		t.Fatalf("result = %+v, want reused existing endpoint without launch", result)
 	}
 }
+
+func TestLaunchProfileFailsFastWhenBrowserExitsEarly(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake browser script uses sh")
+	}
+	browserPath := filepath.Join(t.TempDir(), "exiting-browser")
+	if err := os.WriteFile(browserPath, []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
+		t.Fatalf("write exiting browser: %v", err)
+	}
+	profilePath := filepath.Join(t.TempDir(), "profile")
+	started := time.Now()
+	_, err := LaunchProfile(context.Background(), LaunchOptions{
+		Provider:    "chatgpt",
+		ProfilePath: profilePath,
+		BrowserPath: browserPath,
+		Wait:        5 * time.Second,
+	})
+	elapsed := time.Since(started)
+	if err == nil {
+		t.Fatalf("LaunchProfile succeeded for immediately exiting browser")
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("LaunchProfile waited %v instead of failing fast when browser exited early", elapsed)
+	}
+}
+
+func TestReadDevToolsPortRejectsOutOfRangePort(t *testing.T) {
+	for _, content := range []string{"0\n", "-1\n", "65536\n", "999999\n", "notaport\n", "\n"} {
+		path := filepath.Join(t.TempDir(), "DevToolsActivePort")
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatalf("write port file: %v", err)
+		}
+		if port, err := readDevToolsPort(path); err == nil {
+			t.Fatalf("readDevToolsPort(%q) = %d, want error", content, port)
+		}
+	}
+}

@@ -37,6 +37,9 @@ Keep provider formats and the archive schema in this repo. Export and transcript
 | Creating a runtime directory does not chmod an existing parent | `TestEnsurePrivateDirDoesNotChmodExistingParent` |
 | Markdown export continues past one page of conversations | `TestExportMarkdownExportsPastIterationBatch` |
 | ChatGPT CDP fetch builds a bearer header inside the page | `TestSessionFetchWithAuthSessionBuildsBearerHeaderInPage` |
+| Live web sync advances pagination by `limit`, keeps `provider_updated_at` cursors monotonic, and commits archive rows + cursor + statuses atomically | `TestFetchLivePaginationDoesNotSkipOffsetWhenLimitBelowPageSize`, `TestFetchLiveCursorDoesNotRegressOrAdvancePastCap`, `TestImportStreamWithSyncCommitsAtomicallyAndPreservesMonotonicCursor`, `formal/tla/WebSyncCursorLifecycle.tla` |
+| Browser launch fails fast on early exit without killing a reaped process, and CDP rejects foreign opened targets and userinfo-bearing URLs | `TestLaunchProfileFailsFastWhenBrowserExitsEarly`, `TestOpenRejectsOpenedTargetOutsideAllowedOrigins`, `TestSessionFetchRejectsUserinfoInURL`, `formal/tla/BrowserLaunchCDPLifecycle.tla` |
+| Security boundaries and parsers uphold fuzz invariants offline (`sqlsafe`, ZIP paths, Markdown export filenames/headings, `textnorm`, `webdiscover`, ChatGPT export graph/timestamps, CDP origin allowlist) | `FuzzValidateReadOnlySQL`, `FuzzMarkdownExportSanitization`, `FuzzValidateZipEntry`, `FuzzTextNormAndQuery`, `FuzzDiscoverRedaction`, `FuzzParseChatGPTData`, `FuzzOriginAllowed` |
 
 Fix the code when one of these tests fails. Change a test only when the product behavior is supposed to change. Add a row when a test or a type enforces a new rule.
 
