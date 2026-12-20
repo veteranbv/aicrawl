@@ -734,6 +734,8 @@ func TestValidateReadOnlySQL(t *testing.T) {
 		"with x as (select 'update messages') select * from x",
 		"pragma user_version",
 		"pragma table_info(messages)",
+		"/* leading comment */ PRAGMA\tuser_version",
+		"pragma table_info('messages')",
 		"pragma integrity_check(messages)",
 		"pragma foreign_key_check",
 	} {
@@ -752,6 +754,10 @@ func TestValidateReadOnlySQL(t *testing.T) {
 		"pragma user_version(99)",
 		"pragma table_info = messages",
 		"pragma table_info(messages) extra",
+		"pragma table_info(messages) pragma writable_schema(1)",
+		"pragma table_info(messages) (other)",
+		"pragma table_info('')",
+		"pragma table_info()",
 	} {
 		if _, err := archive.ValidateReadOnlySQL(query); err == nil {
 			t.Fatalf("ValidateReadOnlySQL(%q) returned nil error", query)
@@ -1125,6 +1131,153 @@ func TestExportMarkdownExportsPastIterationBatch(t *testing.T) {
 	}
 	if files != total {
 		t.Fatalf("markdown files = %d, want %d", files, total)
+	}
+}
+
+func TestImportStreamWithSyncCommitsAtomicallyAndPreservesMonotonicCursor(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "archive.db")
+	ar, err := archive.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("open archive: %v", err)
+	}
+	defer ar.Close()
+
+	src1 := filepath.Join(t.TempDir(), "batch1.fixture.json")
+	src2 := filepath.Join(t.TempDir(), "batch2.fixture.json")
+	src3 := filepath.Join(t.TempDir(), "batch3.fixture.json")
+	for i, p := range []string{src1, src2, src3} {
+		if err := os.WriteFile(p, []byte(fmt.Sprintf(`{"batch":%d}`, i+1)), 0o600); err != nil {
+			t.Fatalf("write batch: %v", err)
+		}
+	}
+
+	makeConv := func(id string) archive.Conversation {
+		return archive.Conversation{
+			ID:         "chatgpt:" + id,
+			Provider:   "chatgpt",
+			RawID:      id,
+			Title:      id,
+			RawPayload: []byte(`{"id":"` + id + `"}`),
+			Messages: []archive.Message{{
+				ID:             "chatgpt:" + id + ":m1",
+				Provider:       "chatgpt",
+				ConversationID: "chatgpt:" + id,
+				RawID:          "m1",
+				Role:           "assistant",
+				Ordinal:        0,
+				IsCurrentPath:  true,
+				IsPathKnown:    true,
+				Text:           "payload " + id,
+				RawPayload:     []byte(`{"id":"m1"}`),
+			}},
+		}
+	}
+
+	// Atomicity: invalid status must roll back the entire import (no orphaned conversation).
+	_, err = ar.ImportStreamWithSync(ctx, src1, "chatgpt", "chatgpt_web",
+		archive.SyncCursor{Kind: "provider_updated_at", Value: "2026-06-08T12:00:00.000000000Z", At: "2026-06-08T12:00:00.000000000Z", CandidateCount: 2},
+		[]archive.ConversationSyncStatus{{SourceKind: "chatgpt_web", Provider: "chatgpt", RawID: "", Status: "inaccessible"}},
+		func(emit archive.ConversationEmitter) error {
+			return emit(makeConv("atomic-rollback"), nil)
+		})
+	if err == nil {
+		t.Fatalf("ImportStreamWithSync succeeded with invalid sync status, want rollback error")
+	}
+	counts, err := ar.Counts(ctx)
+	if err != nil {
+		t.Fatalf("counts after rollback: %v", err)
+	}
+	if counts.Conversations != 0 || counts.Imports != 0 {
+		t.Fatalf("counts after rollback = %+v, want 0 conversations and 0 imports", counts)
+	}
+
+	// Valid atomic commit establishes provider_updated_at cursor at T2.
+	newer := "2026-06-08T12:00:00.000000000Z"
+	older := "2026-06-07T12:00:00.000000000Z"
+	if _, err := ar.ImportStreamWithSync(ctx, src1, "chatgpt", "chatgpt_web",
+		archive.SyncCursor{Kind: "provider_updated_at", Value: newer, At: newer, CandidateCount: 2},
+		[]archive.ConversationSyncStatus{{SourceKind: "chatgpt_web", Provider: "chatgpt", RawID: "missing-1", Status: "inaccessible", HTTPStatus: 404}},
+		func(emit archive.ConversationEmitter) error {
+			return emit(makeConv("c-new"), nil)
+		}); err != nil {
+		t.Fatalf("atomic sync commit: %v", err)
+	}
+
+	// Older cursor update must NOT regress cursor_at backwards.
+	if err := ar.RecordWebSyncNoChanges(ctx, "chatgpt_web",
+		archive.SyncCursor{Kind: "provider_updated_at", Value: older, At: older, CandidateCount: 1},
+		nil); err != nil {
+		t.Fatalf("RecordWebSyncNoChanges: %v", err)
+	}
+	state, ok, err := ar.SyncState(ctx, "chatgpt_web")
+	if err != nil || !ok {
+		t.Fatalf("SyncState: ok=%v err=%v", ok, err)
+	}
+	if state.CursorKind != "provider_updated_at" || state.CursorAt != newer {
+		t.Fatalf("cursor regressed after older update: %+v, want %s", state, newer)
+	}
+
+	// Subsequent source-hash import on same source_kind must NOT clobber provider_updated_at cursor.
+	if _, err := ar.ImportStream(ctx, src2, "chatgpt", "chatgpt_web", func(emit archive.ConversationEmitter) error {
+		return emit(makeConv("c-captured"), nil)
+	}); err != nil {
+		t.Fatalf("captured source import: %v", err)
+	}
+	state, ok, err = ar.SyncState(ctx, "chatgpt_web")
+	if err != nil || !ok {
+		t.Fatalf("SyncState after source import: ok=%v err=%v", ok, err)
+	}
+	if state.CursorKind != "provider_updated_at" || state.CursorAt != newer {
+		t.Fatalf("source_hash import clobbered provider cursor: %+v, want %s", state, newer)
+	}
+}
+
+func TestSearchLiteralReplacementCharDoesNotBroadenToAllRows(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "archive.db")
+	ar, err := archive.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("open archive: %v", err)
+	}
+	defer ar.Close()
+
+	sourcePath := filepath.Join(t.TempDir(), "source.fixture.json")
+	if err := writeTestSource(sourcePath); err != nil {
+		t.Fatalf("write source: %v", err)
+	}
+	parsed := archive.ParsedSource{
+		Provider:   "claude",
+		SourceKind: "claude_export",
+		Conversations: []archive.Conversation{{
+			ID:         "claude:utf8-test",
+			Provider:   "claude",
+			RawID:      "utf8-test",
+			Title:      "UTF-8 Test",
+			RawPayload: []byte(`{"uuid":"utf8-test"}`),
+			Messages: []archive.Message{{
+				ID:             "claude:utf8-test:m1",
+				Provider:       "claude",
+				ConversationID: "claude:utf8-test",
+				RawID:          "m1",
+				Role:           "user",
+				Ordinal:        0,
+				IsCurrentPath:  true,
+				IsPathKnown:    true,
+				Text:           "clean ASCII message without replacement rune",
+				RawPayload:     []byte(`{"uuid":"m1"}`),
+			}},
+		}},
+	}
+	if _, err := ar.ImportParsed(ctx, sourcePath, parsed); err != nil {
+		t.Fatalf("ImportParsed: %v", err)
+	}
+	hits, err := ar.Search(ctx, "\uFFFD", "all", 10)
+	if err != nil {
+		t.Fatalf("Search replacement char: %v", err)
+	}
+	if len(hits) != 0 {
+		t.Fatalf("Search(\"\\uFFFD\") matched %d unrelated rows, want 0", len(hits))
 	}
 }
 

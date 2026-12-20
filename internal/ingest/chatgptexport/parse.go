@@ -455,8 +455,11 @@ func parseTimestamp(object map[string]json.RawMessage, field, rawID string, warn
 	}
 	var number float64
 	if err := json.Unmarshal(raw, &number); err == nil {
-		sec, frac := math.Modf(number)
-		return timefmt.FormatUTC(time.Unix(int64(sec), int64(frac*1e9)))
+		if formatted, ok := formatUnixFloat(number); ok {
+			return formatted
+		}
+		*warnings = append(*warnings, "malformed chatgpt timestamp "+field+" for "+redactID(rawID))
+		return ""
 	}
 	value := stringField(object, field)
 	if value == "" {
@@ -464,8 +467,11 @@ func parseTimestamp(object map[string]json.RawMessage, field, rawID string, warn
 		return ""
 	}
 	if parsedNumber, err := strconv.ParseFloat(value, 64); err == nil {
-		sec, frac := math.Modf(parsedNumber)
-		return timefmt.FormatUTC(time.Unix(int64(sec), int64(frac*1e9)))
+		if formatted, ok := formatUnixFloat(parsedNumber); ok {
+			return formatted
+		}
+		*warnings = append(*warnings, "malformed chatgpt timestamp "+field+" for "+redactID(rawID))
+		return ""
 	}
 	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
 		if parsed, err := time.Parse(layout, value); err == nil {
@@ -474,6 +480,18 @@ func parseTimestamp(object map[string]json.RawMessage, field, rawID string, warn
 	}
 	*warnings = append(*warnings, "malformed chatgpt timestamp "+field+" for "+redactID(rawID))
 	return ""
+}
+
+func formatUnixFloat(value float64) (string, bool) {
+	const (
+		minUnixSeconds = -62135596800.0 // 0001-01-01T00:00:00Z
+		maxUnixSeconds = 253402300799.0 // 9999-12-31T23:59:59Z
+	)
+	if math.IsNaN(value) || math.IsInf(value, 0) || value < minUnixSeconds || value > maxUnixSeconds {
+		return "", false
+	}
+	sec, frac := math.Modf(value)
+	return timefmt.FormatUTC(time.Unix(int64(sec), int64(frac*1e9))), true
 }
 
 func stringField(object map[string]json.RawMessage, key string) string {

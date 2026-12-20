@@ -205,6 +205,96 @@ func TestFetchLiveSkipsInaccessibleChatGPTDetails(t *testing.T) {
 	}
 }
 
+func TestFetchLivePaginationDoesNotSkipOffsetWhenLimitBelowPageSize(t *testing.T) {
+	// MaxConversations=4, PageSize=3:
+	// Page 1: offset=0, limit=3 -> 2 ok + 1 inaccessible (len=2)
+	// Page 2: offset=3, limit=min(3, 4-2)=2 -> 2 inaccessible (len=2)
+	// Page 3 must request offset=5 (3+2), NOT offset=6 (3+3), so index 5 is fetched!
+	result, err := FetchLiveWithCursor(context.Background(), fakeStatusFetcher{
+		"https://chatgpt.com/backend-api/conversations?offset=0&limit=3&order=updated": {
+			Status: 200,
+			Body:   []byte(`{"items":[{"id":"c0"},{"id":"c1"},{"id":"c2"}]}`),
+		},
+		"https://chatgpt.com/backend-api/conversation/c0": {Status: 200, Body: []byte(chatGPTDetail("c0", "zero"))},
+		"https://chatgpt.com/backend-api/conversation/c1": {Status: 200, Body: []byte(chatGPTDetail("c1", "one"))},
+		"https://chatgpt.com/backend-api/conversation/c2": {Status: 404, Body: []byte(`{}`)},
+		"https://chatgpt.com/backend-api/conversations?offset=3&limit=2&order=updated": {
+			Status: 200,
+			Body:   []byte(`{"items":[{"id":"c3"},{"id":"c4"}]}`),
+		},
+		"https://chatgpt.com/backend-api/conversation/c3": {Status: 404, Body: []byte(`{}`)},
+		"https://chatgpt.com/backend-api/conversation/c4": {Status: 404, Body: []byte(`{}`)},
+		"https://chatgpt.com/backend-api/conversations?offset=5&limit=2&order=updated": {
+			Status: 200,
+			Body:   []byte(`{"items":[{"id":"c5"}]}`),
+		},
+		"https://chatgpt.com/backend-api/conversation/c5": {Status: 200, Body: []byte(chatGPTDetail("c5", "five"))},
+	}, LiveOptions{MaxConversations: 4, PageSize: 3})
+	if err != nil {
+		t.Fatalf("FetchLiveWithCursor pagination: %v", err)
+	}
+	if result.FetchedConversations != 3 {
+		t.Fatalf("fetched = %d, want 3 (c0, c1, c5)", result.FetchedConversations)
+	}
+}
+
+func TestFetchLiveCursorDoesNotRegressOrAdvancePastCap(t *testing.T) {
+	// CursorAfter is newer than the returned item (e.g. newest conversation deleted):
+	// returned cursor must preserve CursorAfter instead of regressing backwards.
+	noChange, err := FetchLiveWithCursor(context.Background(), fakeStatusFetcher{
+		"https://chatgpt.com/backend-api/conversations?offset=0&limit=2&order=updated": {
+			Status: 200,
+			Body:   []byte(`{"items":[{"id":"c-old","update_time":1760000000}]}`),
+		},
+	}, LiveOptions{MaxConversations: 2, PageSize: 2, CursorAfter: "2025-10-09T09:00:00.000000000Z"})
+	if err != nil {
+		t.Fatalf("FetchLiveWithCursor older list: %v", err)
+	}
+	if !noChange.NoChanges || noChange.Cursor.At != "2025-10-09T09:00:00.000000000Z" {
+		t.Fatalf("cursor regressed: %+v", noChange.Cursor)
+	}
+
+	// Unfetched item skipped due to MaxConversations must not poison maxObservedAt.
+	capped, err := FetchLiveWithCursor(context.Background(), fakeStatusFetcher{
+		"https://chatgpt.com/backend-api/conversations?offset=0&limit=1&order=updated": {
+			Status: 200,
+			Body:   []byte(`{"items":[{"id":"c1","update_time":1760000060},{"id":"c2","update_time":1760009999}]}`),
+		},
+		"https://chatgpt.com/backend-api/conversation/c1": {
+			Status: 200,
+			Body:   []byte(chatGPTDetail("c1", "one")),
+		},
+	}, LiveOptions{MaxConversations: 1, PageSize: 2})
+	if err != nil {
+		t.Fatalf("FetchLiveWithCursor capped: %v", err)
+	}
+	if capped.Cursor.At != "2025-10-09T08:54:20.000000000Z" {
+		t.Fatalf("cursor poisoned by unfetched cap-skipped item: got %q", capped.Cursor.At)
+	}
+
+	// Seeded sync with older conversation must preserve existing CursorAfter.
+	seeded, err := FetchLiveWithCursor(context.Background(), fakeStatusFetcher{
+		"https://chatgpt.com/backend-api/conversation/c-seed-old": {
+			Status: 200,
+			Body:   []byte(`{"id":"c-seed-old","update_time":1760000000,"mapping":{}}`),
+		},
+	}, LiveOptions{MaxConversations: 1, SeedConversationIDs: []string{"c-seed-old"}, CursorAfter: "2025-10-09T09:00:00.000000000Z"})
+	if err != nil {
+		t.Fatalf("FetchLiveWithCursor seeded: %v", err)
+	}
+	if seeded.Cursor.At != "2025-10-09T09:00:00.000000000Z" {
+		t.Fatalf("seeded sync regressed cursor: got %q", seeded.Cursor.At)
+	}
+}
+
+func TestTimestampRawRejectsNonFiniteFloats(t *testing.T) {
+	for _, raw := range []string{`"NaN"`, `"Inf"`, `"-Inf"`, `"+Infinity"`, `"1e300"`, `1e300`} {
+		if got := timestampRaw(json.RawMessage(raw)); got != "" {
+			t.Fatalf("timestampRaw(%s) = %q, want empty", raw, got)
+		}
+	}
+}
+
 func chatGPTDetail(id, text string) string {
 	return `{
   "id": "` + id + `",

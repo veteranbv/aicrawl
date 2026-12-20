@@ -55,7 +55,7 @@ jobs:
 
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -66,5 +66,77 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Run Go tests
-        run: go test ./...
+      - name: Run go vet
+        run: GOWORK=off go vet ./...
+      - name: Run Go unit tests and fuzz seed replay with race detector
+        run: GOWORK=off go test -race -count=1 ./...
+      - name: Run bounded PR Go fuzzing
+        shell: bash
+        run: |
+          set -euo pipefail
+          targets=(
+            "./internal/archive:FuzzValidateReadOnlySQL"
+            "./internal/archive:FuzzMarkdownExportSanitization"
+            "./internal/security:FuzzValidateZipEntry"
+            "./internal/textnorm:FuzzTextNormAndQuery"
+            "./internal/sync/webdiscover:FuzzDiscoverRedaction"
+            "./internal/ingest/chatgptexport:FuzzParseChatGPTData"
+            "./internal/sync/cdp:FuzzOriginAllowed"
+          )
+          ran=0
+          for entry in "${targets[@]}"; do
+            pkg="${entry%%:*}"
+            fn="${entry#*:}"
+            echo "Fuzzing ${pkg} (${fn}) for 3s..."
+            GOWORK=off go test -run='^$' -fuzz="^${fn}\$" -fuzztime=3s "${pkg}"
+            ran=$((ran + 1))
+          done
+          test "${ran}" -eq "${#targets[@]}"
+
+  tla:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check TLA+ spec drift and source anchors
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "${EVENT_NAME}" == "pull_request" && -n "${PR_BASE_SHA}" ]]; then
+            python3 formal/tla/check_spec_drift.py --repo . --strict --pr-base "${PR_BASE_SHA}" --format text
+          else
+            python3 formal/tla/check_spec_drift.py --repo . --strict --format text
+          fi
+      - name: Set up Java for TLA+ model checking
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Run TLC model checker with coverage and zero dead actions
+        shell: bash
+        env:
+          TLA2TOOLS_VERSION: '1.7.4'
+          TLA2TOOLS_SHA256: '936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88'
+        run: |
+          set -euo pipefail
+          tla_dir="${RUNNER_TEMP}/tlaplus"
+          mkdir -p "${tla_dir}"
+          jar="${tla_dir}/tla2tools.jar"
+          url="https://github.com/tlaplus/tlaplus/releases/download/v${TLA2TOOLS_VERSION}/tla2tools.jar"
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors --retry-delay 3 \
+            --connect-timeout 10 --max-time 120 --output "${jar}" "${url}"
+          printf '%s  %s\n' "${TLA2TOOLS_SHA256}" "${jar}" | sha256sum --check --strict
+          python3 formal/tla/run_tlc.py \
+            --jar "${jar}" \
+            --expected-sha256 "${TLA2TOOLS_SHA256}" \
+            --workers 1 \
+            --coverage 1 \
+            --fail-on-dead-actions

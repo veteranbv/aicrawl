@@ -5,7 +5,19 @@ import (
 	"strings"
 )
 
+type sqlTokenKind int
+
+const (
+	sqlTokenIdent sqlTokenKind = iota
+	sqlTokenNumber
+	sqlTokenQuoted
+	sqlTokenLParen
+	sqlTokenRParen
+	sqlTokenOther
+)
+
 type sqlToken struct {
+	kind  sqlTokenKind
 	text  string
 	depth int
 }
@@ -15,7 +27,7 @@ func ValidateReadOnlySQL(query string) (string, error) {
 	if trimmed == "" {
 		return "", fmt.Errorf("sql query is empty")
 	}
-	trimmed = strings.TrimSuffix(trimmed, ";")
+	trimmed = strings.TrimSpace(strings.TrimSuffix(trimmed, ";"))
 	tokens, err := sqlTokens(trimmed)
 	if err != nil {
 		return "", err
@@ -23,12 +35,25 @@ func ValidateReadOnlySQL(query string) (string, error) {
 	if len(tokens) == 0 {
 		return "", fmt.Errorf("sql query is empty")
 	}
+	identIndex := 0
+	var firstIdent string
 	for _, token := range tokens {
+		if token.kind != sqlTokenIdent {
+			continue
+		}
+		if identIndex == 0 {
+			firstIdent = token.text
+		} else if token.text == "pragma" {
+			return "", fmt.Errorf("only read-only SELECT, WITH, and safe PRAGMA statements are allowed")
+		}
 		if forbiddenSQLToken(token.text) {
 			return "", fmt.Errorf("only read-only SELECT, WITH, and safe PRAGMA statements are allowed")
 		}
+		identIndex++
 	}
-	lowered := strings.ToLower(strings.TrimSpace(trimmed))
+	if firstIdent == "" || tokens[0].kind != sqlTokenIdent {
+		return "", fmt.Errorf("only read-only SELECT, WITH, and safe PRAGMA statements are allowed")
+	}
 	switch tokens[0].text {
 	case "select":
 		return trimmed, nil
@@ -37,7 +62,7 @@ func ValidateReadOnlySQL(query string) (string, error) {
 			return trimmed, nil
 		}
 	case "pragma":
-		if safePragma(lowered) {
+		if safePragmaTokens(tokens) {
 			return trimmed, nil
 		}
 	}
@@ -56,7 +81,7 @@ func forbiddenSQLToken(token string) bool {
 
 func withHasTopLevelSelect(tokens []sqlToken) bool {
 	for i := 1; i < len(tokens); i++ {
-		if tokens[i].depth == 0 && tokens[i].text == "select" {
+		if tokens[i].kind == sqlTokenIdent && tokens[i].depth == 0 && tokens[i].text == "select" {
 			return true
 		}
 	}
@@ -86,14 +111,17 @@ func sqlTokens(query string) ([]sqlToken, error) {
 			if err != nil {
 				return nil, err
 			}
+			tokens = append(tokens, sqlToken{kind: sqlTokenQuoted, text: query[i:next], depth: depth})
 			i = next
 		case c == '[':
 			next, err := skipSQLBracketQuoted(query, i+1)
 			if err != nil {
 				return nil, err
 			}
+			tokens = append(tokens, sqlToken{kind: sqlTokenQuoted, text: query[i:next], depth: depth})
 			i = next
 		case c == '(':
+			tokens = append(tokens, sqlToken{kind: sqlTokenLParen, text: "(", depth: depth})
 			depth++
 			i++
 		case c == ')':
@@ -101,6 +129,7 @@ func sqlTokens(query string) ([]sqlToken, error) {
 				return nil, fmt.Errorf("sql query has unbalanced parentheses")
 			}
 			depth--
+			tokens = append(tokens, sqlToken{kind: sqlTokenRParen, text: ")", depth: depth})
 			i++
 		case isSQLIdentStart(c):
 			start := i
@@ -108,8 +137,16 @@ func sqlTokens(query string) ([]sqlToken, error) {
 			for i < len(query) && isSQLIdentPart(query[i]) {
 				i++
 			}
-			tokens = append(tokens, sqlToken{text: strings.ToLower(query[start:i]), depth: depth})
+			tokens = append(tokens, sqlToken{kind: sqlTokenIdent, text: strings.ToLower(query[start:i]), depth: depth})
+		case '0' <= c && c <= '9':
+			start := i
+			i++
+			for i < len(query) && '0' <= query[i] && query[i] <= '9' {
+				i++
+			}
+			tokens = append(tokens, sqlToken{kind: sqlTokenNumber, text: query[start:i], depth: depth})
 		default:
+			tokens = append(tokens, sqlToken{kind: sqlTokenOther, text: query[i : i+1], depth: depth})
 			i++
 		}
 	}
@@ -178,9 +215,8 @@ func isSQLIdentPart(c byte) bool {
 	return isSQLIdentStart(c) || ('0' <= c && c <= '9')
 }
 
-func safePragma(lowered string) bool {
-	body := strings.TrimSpace(strings.TrimPrefix(lowered, "pragma "))
-	if body == "" || strings.Contains(body, "=") {
+func safePragmaTokens(tokens []sqlToken) bool {
+	if len(tokens) < 2 || tokens[0].kind != sqlTokenIdent || tokens[0].text != "pragma" || tokens[1].kind != sqlTokenIdent {
 		return false
 	}
 	allowed := []struct {
@@ -198,21 +234,32 @@ func safePragma(lowered string) bool {
 		{name: "foreign_key_check", arg: true, noArg: true},
 	}
 	for _, pragma := range allowed {
-		if body == pragma.name {
-			return pragma.noArg
-		}
-		if !strings.HasPrefix(body, pragma.name) {
+		if tokens[1].text != pragma.name {
 			continue
 		}
-		rest := strings.TrimSpace(strings.TrimPrefix(body, pragma.name))
-		if rest == "" {
+		if len(tokens) == 2 {
 			return pragma.noArg
 		}
-		if !pragma.arg || !strings.HasPrefix(rest, "(") || !strings.HasSuffix(rest, ")") {
-			return false
+		if len(tokens) == 5 && pragma.arg &&
+			tokens[2].kind == sqlTokenLParen &&
+			tokens[4].kind == sqlTokenRParen {
+			return validPragmaArg(tokens[3])
 		}
-		arg := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(rest, "("), ")"))
-		return arg != ""
+		return false
 	}
 	return false
+}
+
+func validPragmaArg(token sqlToken) bool {
+	switch token.kind {
+	case sqlTokenIdent, sqlTokenNumber:
+		return token.text != ""
+	case sqlTokenQuoted:
+		if len(token.text) <= 2 {
+			return false
+		}
+		return strings.TrimSpace(token.text[1:len(token.text)-1]) != ""
+	default:
+		return false
+	}
 }

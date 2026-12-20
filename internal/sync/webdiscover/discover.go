@@ -216,7 +216,9 @@ func sanitizedURLWithPath(parsed *url.URL, path string) string {
 	copy.Path = path
 	copy.RawPath = ""
 	copy.RawQuery = ""
+	copy.ForceQuery = false
 	copy.Fragment = ""
+	copy.RawFragment = ""
 	copy.User = nil
 	return copy.String()
 }

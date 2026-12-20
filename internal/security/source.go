@@ -149,9 +149,17 @@ func validateZipEntry(entry *zip.File) error {
 	if strings.TrimSpace(name) == "" {
 		return fmt.Errorf("zip contains an empty entry name")
 	}
+	if strings.ContainsRune(name, '\x00') {
+		return fmt.Errorf("zip contains NUL byte in entry name")
+	}
 	normalized := strings.ReplaceAll(name, `\`, "/")
 	if isAbsoluteZipPath(name, normalized) {
 		return fmt.Errorf("zip contains absolute path entry")
+	}
+	for _, segment := range strings.Split(normalized, "/") {
+		if segment == ".." {
+			return fmt.Errorf("zip contains path traversal entry")
+		}
 	}
 	clean := path.Clean(normalized)
 	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || strings.Contains(clean, "/../") {
@@ -167,7 +175,7 @@ func isAbsoluteZipPath(name, normalized string) bool {
 	if filepath.IsAbs(name) || strings.HasPrefix(normalized, "/") {
 		return true
 	}
-	if len(normalized) >= 3 && normalized[1] == ':' && normalized[2] == '/' {
+	if len(normalized) >= 2 && normalized[1] == ':' {
 		return isASCIIAlpha(normalized[0])
 	}
 	return false

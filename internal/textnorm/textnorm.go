@@ -3,7 +3,6 @@ package textnorm
 import (
 	"strings"
 	"unicode"
-	"unicode/utf8"
 )
 
 func Normalize(input string) string {
@@ -68,14 +67,12 @@ func FTS5Query(terms []string) string {
 }
 
 func EscapeLike(term string) string {
+	term = strings.ToValidUTF8(term, "\uFFFD")
 	var b strings.Builder
 	for _, r := range term {
 		switch r {
 		case '%', '_', '\\':
 			b.WriteByte('\\')
-		}
-		if r == utf8.RuneError {
-			continue
 		}
 		b.WriteRune(r)
 	}
