@@ -159,7 +159,7 @@ Important columns:
 - `last_checked_at`: most recent import or sync check, including no-change live web syncs.
 - `conversation_count` and `message_count`: counts from the last import batch for this source kind.
 - `cursor_kind`, `cursor_value`, and `cursor_at`: durable cursor metadata. File and captured-payload imports record `source_hash`; live web syncs record `provider_updated_at` when provider list payloads expose update timestamps.
-- `backfill_newest_at` and `backfill_resume_at`: set while live web syncs that stopped at `--max-conversations` have older conversations left. Conversations updated after `backfill_resume_at` and up to `backfill_newest_at` are fetched. Both are cleared when a sync reaches the cursor or the end of the list, and the cursor then moves to the newest update.
+- `backfill_newest_at`, `backfill_resume_at`, and `backfill_resume_ids`: set while live web syncs that stopped at `--max-conversations` have older conversations left. Conversations updated after `backfill_resume_at` and up to `backfill_newest_at` are fetched. `backfill_resume_ids` is a JSON array of the fetched conversations updated at exactly `backfill_resume_at`. All three are cleared when a sync reaches the cursor or the end of the list, and the cursor then moves to the newest update.
 - `last_candidate_count`: count of list candidates observed during the last cursor-aware live web check when available.
 
 ### `conversation_sync_status`

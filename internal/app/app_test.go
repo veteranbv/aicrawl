@@ -1786,8 +1786,8 @@ func TestSyncWebLiveCDPImportsChatGPTAppCacheIDs(t *testing.T) {
 func TestSyncWebCappedRunsReachEveryConversation(t *testing.T) {
 	for _, provider := range []string{"chatgpt", "claude"} {
 		t.Run(provider, func(t *testing.T) {
-			// Newest first: the last entry has the latest update.
-			feed := &fakeFeed{provider: provider, ids: []string{"c1", "c2", "c3", "c4", "c5"}}
+			// c1 to c5 changed together, so the limit falls between conversations with the same time.
+			feed := &fakeFeed{provider: provider, ids: []string{"c1", "c2", "c3", "c4", "c5"}, sameTime: 5}
 			sync, archived := feed.start(t)
 
 			first := sync("--max-conversations", "2")
@@ -2190,6 +2190,7 @@ func newFakeChatGPTCDPServer(t *testing.T) *httptest.Server {
 type fakeFeed struct {
 	provider string
 	ids      []string
+	sameTime int // the first ids that share one update time
 	details  []string
 }
 
@@ -2209,7 +2210,7 @@ func (f *fakeFeed) respond(expression string) string {
 		at := 1760000000
 		for i := range f.ids {
 			if f.ids[i] == id {
-				at += i
+				at += max(i, f.sameTime-1)
 			}
 		}
 		if f.provider == "claude" {

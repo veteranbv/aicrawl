@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -170,26 +171,26 @@ func TestSyncStateKeepsTheBackfillUntilARunFinishes(t *testing.T) {
 	}
 	none := func(archive.ConversationEmitter) error { return nil }
 	const newest, resume = "2026-06-08T12:00:00.000000000Z", "2026-06-08T11:00:00.000000000Z"
-	check := func(step, cursorAt, backfillNewestAt, backfillResumeAt string) {
+	check := func(step, cursorAt, backfillNewestAt, backfillResumeAt string, backfillResumeIDs ...string) {
 		t.Helper()
 		state, ok, err := ar.SyncState(ctx, "chatgpt_web")
 		if err != nil || !ok {
 			t.Fatalf("%s: ok=%v err=%v", step, ok, err)
 		}
-		if state.CursorKind != "provider_updated_at" || state.CursorAt != cursorAt || state.BackfillNewestAt != backfillNewestAt || state.BackfillResumeAt != backfillResumeAt {
+		if state.CursorKind != "provider_updated_at" || state.CursorAt != cursorAt || state.BackfillNewestAt != backfillNewestAt || state.BackfillResumeAt != backfillResumeAt || !slices.Equal(state.BackfillResumeIDs, backfillResumeIDs) {
 			t.Fatalf("%s: sync state = %+v", step, state)
 		}
 	}
 
-	capped := archive.SyncCursor{Kind: "provider_updated_at", BackfillNewestAt: newest, BackfillResumeAt: resume}
+	capped := archive.SyncCursor{Kind: "provider_updated_at", BackfillNewestAt: newest, BackfillResumeAt: resume, BackfillResumeIDs: []string{"c1", `c"2,`}}
 	if _, err := ar.ImportStreamWithSync(ctx, sourcePath, "chatgpt", "chatgpt_web", capped, nil, none); err != nil {
 		t.Fatalf("capped sync: %v", err)
 	}
-	check("after a capped sync", "", newest, resume)
+	check("after a capped sync", "", newest, resume, capped.BackfillResumeIDs...)
 	if _, err := ar.ImportStream(ctx, sourcePath, "chatgpt", "chatgpt_web", none); err != nil {
 		t.Fatalf("captured source import: %v", err)
 	}
-	check("after a captured source import", "", newest, resume)
+	check("after a captured source import", "", newest, resume, capped.BackfillResumeIDs...)
 	if err := ar.RecordWebSyncNoChanges(ctx, "chatgpt_web", archive.SyncCursor{Kind: "provider_updated_at", Value: newest, At: newest}, nil); err != nil {
 		t.Fatalf("finished sync: %v", err)
 	}

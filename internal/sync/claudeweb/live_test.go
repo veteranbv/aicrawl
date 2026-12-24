@@ -9,6 +9,7 @@ import (
 	"math/rand"
 	"net/url"
 	"path"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -175,7 +176,7 @@ func TestFetchLiveSkipsInaccessibleClaudeDetails(t *testing.T) {
 		},
 		"https://claude.ai/api/organizations/org-1/chat_conversations?limit=2&offset=2": {
 			Status: 200,
-			Body:   []byte(`{"chat_conversations":[{"uuid":"claude-live-1"},{"uuid":"claude-live-2"}]}`),
+			Body:   []byte(`{"chat_conversations":[]}`),
 		},
 	}, LiveOptions{MaxConversations: 2, PageSize: 2})
 	if err != nil {
@@ -193,6 +194,26 @@ func TestFetchLiveSkipsInaccessibleClaudeDetails(t *testing.T) {
 	}
 	if len(result.Warnings) != 1 {
 		t.Fatalf("warnings = %+v, want aggregate skipped warning", result.Warnings)
+	}
+}
+
+func TestFetchLiveRepeatedPageLeavesTheCursor(t *testing.T) {
+	// Changes during the run pushed the listed conversations onto the next page.
+	result, err := FetchLiveWithCursor(context.Background(), fakeStatusFetcher{
+		"https://claude.ai/api/organizations":                                           {Status: 200, Body: []byte(`[{"uuid":"org-1"}]`)},
+		"https://claude.ai/api/organizations/org-1/chat_conversations?limit=2&offset=0": {Status: 200, Body: []byte(`{"chat_conversations":[{"uuid":"c1","updated_at":"2025-10-09T08:54:20Z"},{"uuid":"c2","updated_at":"2025-10-09T08:53:20Z"}]}`)},
+		"https://claude.ai/api/organizations/org-1/chat_conversations?limit=2&offset=2": {Status: 200, Body: []byte(`{"chat_conversations":[{"uuid":"c1","updated_at":"2025-10-09T08:54:20Z"},{"uuid":"c2","updated_at":"2025-10-09T08:53:20Z"}]}`)},
+		"https://claude.ai/api/organizations/org-1/chat_conversations/c1":               {Status: 200, Body: []byte(claudeDetail("c1", "text"))},
+		"https://claude.ai/api/organizations/org-1/chat_conversations/c2":               {Status: 200, Body: []byte(claudeDetail("c2", "text"))},
+	}, LiveOptions{MaxConversations: 5, PageSize: 2, CursorAfter: "2025-10-09T08:00:00.000000000Z"})
+	if err != nil {
+		t.Fatalf("FetchLiveWithCursor: %v", err)
+	}
+	if result.FetchedConversations != 2 || result.Cursor.At != "2025-10-09T08:00:00.000000000Z" || result.Cursor.BackfillNewestAt != "" {
+		t.Fatalf("fetched %d with cursor %+v, want two conversations and the old cursor", result.FetchedConversations, result.Cursor)
+	}
+	if len(result.Warnings) != 1 || !strings.Contains(result.Warnings[0], "changed during the run") {
+		t.Fatalf("warnings = %q, want one that asks for another run", result.Warnings)
 	}
 }
 
@@ -258,7 +279,7 @@ func TestFetchLiveCursorDoesNotRegressOrAdvancePastCap(t *testing.T) {
 		t.Fatalf("FetchLiveWithCursor capped: %v", err)
 	}
 	want := LiveCursor{Kind: "provider_updated_at", BackfillNewestAt: "2025-10-09T08:54:20.000000000Z", BackfillResumeAt: "2025-10-09T08:53:20.000000000Z", CandidateCount: 1}
-	if capped.Cursor != want {
+	if !reflect.DeepEqual(capped.Cursor, want) {
 		t.Fatalf("cursor after a capped run = %+v, want %+v", capped.Cursor, want)
 	}
 	if len(capped.Warnings) != 1 || !strings.Contains(capped.Warnings[0], "--max-conversations") {
@@ -271,6 +292,7 @@ type feed struct {
 	updated  map[string]int64 // conversation ID to update time
 	stored   map[string]int64 // update time of the version last fetched
 	details  int
+	reverse  bool // order of conversations with the same update time
 	onDetail func(id string)
 }
 
@@ -292,6 +314,9 @@ func (f *feed) Fetch(_ context.Context, requestURL string) (FetchResponse, error
 		return FetchResponse{Status: 200, Body: fmt.Appendf(nil, `{"uuid":%q,"updated_at":%q,"chat_messages":[]}`, id, f.time(id))}, nil
 	}
 	ids := slices.SortedFunc(maps.Keys(f.updated), func(a, b string) int {
+		if f.reverse && f.updated[a] == f.updated[b] {
+			return cmp.Compare(b, a)
+		}
 		return cmp.Or(cmp.Compare(f.updated[b], f.updated[a]), cmp.Compare(a, b))
 	})
 	offset, _ := strconv.Atoi(parsed.Query().Get("offset"))
@@ -310,12 +335,20 @@ func TestFetchLiveCappedRunsNeverSkipAConversation(t *testing.T) {
 		rng := rand.New(rand.NewSource(seed))
 		clock := int64(1760000000)
 		f := &feed{updated: map[string]int64{}, stored: map[string]int64{}}
-		touch := func(id string) {
+		touch := func(ids ...string) {
 			clock++
-			f.updated[id] = clock
+			for _, id := range ids {
+				f.updated[id] = clock
+			}
 		}
-		// change adds a conversation or updates one that exists.
-		change := func() { touch(fmt.Sprintf("c%d", rng.Intn(len(f.updated)+3))) }
+		// change adds or updates conversations. Those changed together share one update time.
+		change := func() {
+			ids := make([]string, 1+max(0, rng.Intn(12)-6))
+			for i := range ids {
+				ids[i] = fmt.Sprintf("c%d", rng.Intn(len(f.updated)+3))
+			}
+			touch(ids...)
+		}
 		remove := func() {
 			ids := slices.Sorted(maps.Keys(f.updated))
 			id := ids[rng.Intn(len(ids))]
@@ -326,13 +359,14 @@ func TestFetchLiveCappedRunsNeverSkipAConversation(t *testing.T) {
 		limit := 1 + rng.Intn(4)
 		var cursor LiveCursor
 		run := func() LiveResult {
-			f.details = 0
+			f.details, f.reverse = 0, rng.Intn(2) == 0
 			result, err := FetchLiveWithCursor(context.Background(), f, LiveOptions{
-				MaxConversations: limit,
-				PageSize:         3 + rng.Intn(4),
-				CursorAfter:      cursor.At,
-				BackfillNewestAt: cursor.BackfillNewestAt,
-				BackfillResumeAt: cursor.BackfillResumeAt,
+				MaxConversations:  limit,
+				PageSize:          3 + rng.Intn(4),
+				CursorAfter:       cursor.At,
+				BackfillNewestAt:  cursor.BackfillNewestAt,
+				BackfillResumeAt:  cursor.BackfillResumeAt,
+				BackfillResumeIDs: cursor.BackfillResumeIDs,
 			})
 			if err != nil {
 				t.Fatalf("seed %d: %v", seed, err)
@@ -341,11 +375,11 @@ func TestFetchLiveCappedRunsNeverSkipAConversation(t *testing.T) {
 				t.Fatalf("seed %d: fetched %d details with a limit of %d", seed, f.details, limit)
 			}
 			cursor = result.Cursor
-			progress := websync.Progress{CursorAt: cursor.At, BackfillNewestAt: cursor.BackfillNewestAt, BackfillResumeAt: cursor.BackfillResumeAt}
+			progress := websync.Progress{CursorAt: cursor.At, BackfillNewestAt: cursor.BackfillNewestAt, BackfillResumeAt: cursor.BackfillResumeAt, BackfillResumeIDs: cursor.BackfillResumeIDs}
 			for id, updated := range f.updated {
-				at := timefmt.FormatUTC(time.Unix(updated, 0))
-				if (progress.Reached(at) || progress.Fetched(at)) && f.stored[id] != updated {
-					t.Fatalf("seed %d: %+v covers %s from %s, which was never fetched", seed, progress, id, at)
+				item := websync.Item{ID: id, UpdatedAt: timefmt.FormatUTC(time.Unix(updated, 0))}
+				if (progress.Reached(item) || progress.Fetched(item)) && f.stored[id] != updated {
+					t.Fatalf("seed %d: %+v covers %+v, which was never fetched", seed, progress, item)
 				}
 			}
 			return result
@@ -395,26 +429,52 @@ func TestFetchLiveFinishesWhenTheRestIsGone(t *testing.T) {
 		t.Fatalf("FetchLiveWithCursor: %v", err)
 	}
 	want := LiveCursor{Kind: "provider_updated_at", Value: "2025-10-09T08:54:20.000000000Z", At: "2025-10-09T08:54:20.000000000Z", CandidateCount: 1}
-	if !result.NoChanges || result.Cursor != want || len(result.Warnings) != 0 {
+	if !result.NoChanges || !reflect.DeepEqual(result.Cursor, want) || len(result.Warnings) != 0 {
 		t.Fatalf("result = %+v, want no changes and the cursor at c1", result)
 	}
 }
 
-func TestFetchLiveCappedRunWithoutListTimesMovesNothing(t *testing.T) {
-	before := LiveCursor{Kind: "provider_updated_at", Value: "2025-10-09T08:00:00.000000000Z", At: "2025-10-09T08:00:00.000000000Z", BackfillNewestAt: "2025-10-09T10:00:00.000000000Z", BackfillResumeAt: "2025-10-09T09:00:00.000000000Z", CandidateCount: 1}
-	result, err := FetchLiveWithCursor(context.Background(), fakeStatusFetcher{
+func TestFetchLiveCappedRunsWithoutListTimesReachEveryConversation(t *testing.T) {
+	fetcher := fakeStatusFetcher{
 		"https://claude.ai/api/organizations":                                           {Status: 200, Body: []byte(`[{"uuid":"org-1"}]`)},
-		"https://claude.ai/api/organizations/org-1/chat_conversations?limit=2&offset=0": {Status: 200, Body: []byte(`{"chat_conversations":[{"uuid":"c1"},{"uuid":"c2"}]}`)},
+		"https://claude.ai/api/organizations/org-1/chat_conversations?limit=5&offset=0": {Status: 200, Body: []byte(`{"chat_conversations":[{"uuid":"c1"},{"uuid":"c2"},{"uuid":"c3"}]}`)},
 		"https://claude.ai/api/organizations/org-1/chat_conversations/c1":               {Status: 200, Body: []byte(`{"uuid":"c1","updated_at":"2025-10-09T11:00:00Z","chat_messages":[]}`)},
-	}, LiveOptions{MaxConversations: 1, PageSize: 2, CursorAfter: before.At, BackfillNewestAt: before.BackfillNewestAt, BackfillResumeAt: before.BackfillResumeAt})
-	if err != nil {
-		t.Fatalf("FetchLiveWithCursor: %v", err)
+		"https://claude.ai/api/organizations/org-1/chat_conversations/c2":               {Status: 200, Body: []byte(`{"uuid":"c2","updated_at":"2025-10-09T11:00:00Z","chat_messages":[]}`)},
+		"https://claude.ai/api/organizations/org-1/chat_conversations/c3":               {Status: 200, Body: []byte(`{"uuid":"c3","updated_at":"2025-10-09T11:00:00Z","chat_messages":[]}`)},
 	}
-	if result.Cursor != before {
-		t.Fatalf("cursor = %+v, want it unchanged: %+v", result.Cursor, before)
-	}
-	if len(result.Warnings) != 1 || !strings.Contains(result.Warnings[0], "--max-conversations") {
-		t.Fatalf("warnings = %q, want one that names the limit", result.Warnings)
+	for _, cursorAt := range []string{"", "2025-10-09T08:00:00.000000000Z"} {
+		cursor := LiveCursor{At: cursorAt}
+		for run, id := range []string{"c1", "c2", "c3"} {
+			result, err := FetchLiveWithCursor(context.Background(), fetcher, LiveOptions{
+				MaxConversations:  1,
+				PageSize:          5,
+				CursorAfter:       cursor.At,
+				BackfillNewestAt:  cursor.BackfillNewestAt,
+				BackfillResumeAt:  cursor.BackfillResumeAt,
+				BackfillResumeIDs: cursor.BackfillResumeIDs,
+			})
+			if err != nil {
+				t.Fatalf("run %d: %v", run+1, err)
+			}
+			if result.FetchedConversations != 1 || !strings.Contains(string(result.Payload), `"`+id+`"`) {
+				t.Fatalf("run %d fetched %s, want %s", run+1, result.Payload, id)
+			}
+			if warned := len(result.Warnings) > 0; warned != (run < 2) {
+				t.Fatalf("run %d warnings = %q", run+1, result.Warnings)
+			}
+			if run < 2 && result.Cursor.Kind != "provider_updated_at" {
+				t.Fatalf("run %d cursor = %+v, want one that is read back", run+1, result.Cursor)
+			}
+			cursor = result.Cursor
+		}
+		// The time in the details must not move the cursor.
+		want := LiveCursor{}
+		if cursorAt != "" {
+			want = LiveCursor{Kind: "provider_updated_at", Value: cursorAt, At: cursorAt, CandidateCount: 3}
+		}
+		if !reflect.DeepEqual(cursor, want) {
+			t.Fatalf("cursor = %+v, want %+v", cursor, want)
+		}
 	}
 }
 

@@ -146,7 +146,7 @@ Individual conversation detail responses that return 403, 404, or 410 are skippe
 
 With `--profile` and no `--cdp-url`, non-dry-run mode launches Chrome/Chromium/Microsoft Edge with a dedicated `--user-data-dir`, local remote debugging bound to `127.0.0.1`, and the provider home page. Chrome's ephemeral `--remote-debugging-port=0` behavior is the default; pass `--remote-debugging-port <port>` only when you need a stable local port. If the profile is new, the command reports `login_required`, leaves the archive untouched, and tells you to log in normally before rerunning sync. Pass `--browser <path>` or set `AICRAWL_BROWSER` when the browser executable is not in a common location.
 
-`--max-conversations` bounds how many conversations one live web sync fetches, newest first. It defaults to `50`. When more are left, the run prints a warning and the next run continues where it stopped, after fetching anything newer. If the warning keeps coming back without progress, raise the limit: conversations with no update time in the list, or more conversations with the same update time than the limit, cannot be split across runs.
+`--max-conversations` bounds how many conversations one live web sync fetches, newest first. It defaults to `50`. When more are left, the run prints a warning and the next run continues where it stopped, after fetching anything newer.
 
 With `--dry-run`, the command does not write the archive. It reports:
 

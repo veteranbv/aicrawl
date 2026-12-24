@@ -31,11 +31,12 @@ type FetchResponse struct {
 }
 
 type LiveOptions struct {
-	MaxConversations int
-	PageSize         int
-	CursorAfter      string
-	BackfillNewestAt string
-	BackfillResumeAt string
+	MaxConversations  int
+	PageSize          int
+	CursorAfter       string
+	BackfillNewestAt  string
+	BackfillResumeAt  string
+	BackfillResumeIDs []string
 }
 
 type LiveInspection struct {
@@ -44,12 +45,13 @@ type LiveInspection struct {
 }
 
 type LiveCursor struct {
-	Kind             string
-	Value            string
-	At               string
-	BackfillNewestAt string
-	BackfillResumeAt string
-	CandidateCount   int64
+	Kind              string
+	Value             string
+	At                string
+	BackfillNewestAt  string
+	BackfillResumeAt  string
+	BackfillResumeIDs []string
+	CandidateCount    int64
 }
 
 type SkippedDetail struct {
@@ -68,20 +70,21 @@ type LiveResult struct {
 }
 
 func (o LiveOptions) progress() websync.Progress {
-	return websync.Progress{CursorAt: o.CursorAfter, BackfillNewestAt: o.BackfillNewestAt, BackfillResumeAt: o.BackfillResumeAt}
+	return websync.Progress{CursorAt: o.CursorAfter, BackfillNewestAt: o.BackfillNewestAt, BackfillResumeAt: o.BackfillResumeAt, BackfillResumeIDs: o.BackfillResumeIDs}
 }
 
 func liveCursor(progress websync.Progress, candidates int) LiveCursor {
-	if progress == (websync.Progress{}) {
+	if !progress.Started() {
 		return LiveCursor{}
 	}
 	return LiveCursor{
-		Kind:             "provider_updated_at",
-		Value:            progress.CursorAt,
-		At:               progress.CursorAt,
-		BackfillNewestAt: progress.BackfillNewestAt,
-		BackfillResumeAt: progress.BackfillResumeAt,
-		CandidateCount:   int64(candidates),
+		Kind:              "provider_updated_at",
+		Value:             progress.CursorAt,
+		At:                progress.CursorAt,
+		BackfillNewestAt:  progress.BackfillNewestAt,
+		BackfillResumeAt:  progress.BackfillResumeAt,
+		BackfillResumeIDs: progress.BackfillResumeIDs,
+		CandidateCount:    int64(candidates),
 	}
 }
 
@@ -161,10 +164,11 @@ func FetchLiveWithCursor(ctx context.Context, fetcher Fetcher, opts LiveOptions)
 	seen := map[string]bool{}
 	result := LiveResult{}
 	progress := opts.progress()
-	newestAt, nextAt, capped := "", "", false
+	var fetched, left []websync.Item
+	newestAtStart, moved := "", false
 	// Ask for whole pages even when the limit is smaller. The run has to see whether anything is
 	// left past its limit.
-	for offset := 0; !capped; offset += pageSize {
+	for offset := 0; len(left) == 0; offset += pageSize {
 		listURL := fmt.Sprintf("%s/api/organizations/%s/chat_conversations?limit=%d&offset=%d", claudeOrigin, url.PathEscape(orgID), pageSize, offset)
 		listResp, err := fetcher.Fetch(ctx, listURL)
 		if err != nil {
@@ -180,6 +184,9 @@ func FetchLiveWithCursor(ctx context.Context, fetcher Fetcher, opts LiveOptions)
 		if len(items) == 0 {
 			break
 		}
+		if offset == 0 {
+			newestAtStart = websync.Newest(items)
+		}
 		stopAfterPage := false
 		newCandidates := 0
 		for _, item := range items {
@@ -188,20 +195,22 @@ func FetchLiveWithCursor(ctx context.Context, fetcher Fetcher, opts LiveOptions)
 			}
 			seen[item.ID] = true
 			newCandidates++
-			reached, fetched := progress.Reached(item.UpdatedAt), progress.Fetched(item.UpdatedAt)
-			if !reached && !fetched && len(conversations) >= maxConversations {
-				capped = true
-				nextAt = max(nextAt, item.UpdatedAt)
+			reached := progress.Reached(item)
+			skip := reached || progress.Fetched(item)
+			if !skip && len(conversations) >= maxConversations {
+				left = append(left, item)
 				continue
 			}
 			result.CandidateConversations++
 			stopAfterPage = stopAfterPage || reached
-			if reached || fetched {
+			if skip {
 				continue
 			}
-			// The detail can be newer than this if it changes during the run. Its time is not used:
-			// it would move the cursor past others that changed in between.
-			newestAt = max(newestAt, item.UpdatedAt)
+			// Conversations can change during the run. A time from after its start, in a later page or
+			// in a detail, must not count: it would cover others that changed and were not listed.
+			if item.UpdatedAt <= newestAtStart {
+				fetched = append(fetched, item)
+			}
 			detailURL := claudeOrigin + "/api/organizations/" + url.PathEscape(orgID) + "/chat_conversations/" + url.PathEscape(item.ID)
 			detailResp, err := fetcher.Fetch(ctx, detailURL)
 			if err != nil {
@@ -220,22 +229,30 @@ func FetchLiveWithCursor(ctx context.Context, fetcher Fetcher, opts LiveOptions)
 			}
 			conversations = append(conversations, raw)
 		}
-		if stopAfterPage || newCandidates == 0 || len(items) < pageSize {
+		if stopAfterPage || len(items) < pageSize {
+			break
+		}
+		if newCandidates == 0 {
+			// Enough changed during the run to push listed conversations onto this page. That
+			// says nothing about the ones after it.
+			moved = true
 			break
 		}
 	}
-	if capped {
-		progress = progress.Stop(newestAt, nextAt)
+	if moved {
+		result.Warnings = append(result.Warnings, "the Claude conversation list changed during the run; run sync again to check the rest")
+	} else if len(left) > 0 {
+		progress = progress.Stop(fetched, left)
 		result.Warnings = append(result.Warnings, "stopped at the --max-conversations limit with more Claude conversations to fetch; run sync again to continue, or raise the limit")
 	} else {
-		progress = progress.Finish(newestAt)
+		progress = progress.Finish(fetched)
 	}
 	result.Cursor = liveCursor(progress, result.CandidateConversations)
 	if len(result.SkippedDetails) > 0 {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("skipped %d inaccessible Claude conversation details", len(result.SkippedDetails)))
 	}
 	if len(conversations) == 0 {
-		if opts.progress() != (websync.Progress{}) || len(result.SkippedDetails) > 0 {
+		if opts.progress().Started() || len(result.SkippedDetails) > 0 {
 			result.NoChanges = true
 			return result, nil
 		}
@@ -304,24 +321,19 @@ func extractConversationIDs(data []byte, arrayKeys ...string) ([]string, error) 
 	return ids, nil
 }
 
-type conversationListItem struct {
-	ID        string
-	UpdatedAt string
-}
-
-func extractConversationItems(data []byte, timestampKeys []string, arrayKeys ...string) ([]conversationListItem, error) {
+func extractConversationItems(data []byte, timestampKeys []string, arrayKeys ...string) ([]websync.Item, error) {
 	var payload any
 	if err := json.Unmarshal(data, &payload); err != nil {
 		return nil, err
 	}
 	rawItems := extractArray(payload, arrayKeys...)
-	items := make([]conversationListItem, 0, len(rawItems))
+	items := make([]websync.Item, 0, len(rawItems))
 	for _, raw := range rawItems {
 		var object map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &object); err != nil {
 			continue
 		}
-		item := conversationListItem{UpdatedAt: timestampField(object, timestampKeys)}
+		item := websync.Item{UpdatedAt: timestampField(object, timestampKeys)}
 		for _, key := range []string{"uuid", "id", "conversation_id"} {
 			if id := stringField(object, key); id != "" {
 				item.ID = id

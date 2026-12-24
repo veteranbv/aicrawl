@@ -1,41 +1,73 @@
 package websync
 
+import "slices"
+
+// Item is a conversation as a provider's list shows it. UpdatedAt is timefmt.FormatUTC text, which
+// sorts in time order, or empty when the list has no time.
+type Item struct {
+	ID        string
+	UpdatedAt string
+}
+
 // Progress is how far live sync has got through a provider's list, which is newest first.
 //
 // Every conversation updated at or before CursorAt has been fetched. A run that stops at its
 // limit leaves older ones above the cursor, so it also records what it did fetch: everything
-// updated after BackfillResumeAt, up to and including BackfillNewestAt. The next run continues
-// at BackfillResumeAt. Times are timefmt.FormatUTC text, which sorts in time order.
+// updated after BackfillResumeAt, up to and including BackfillNewestAt, and of those updated at
+// exactly BackfillResumeAt the ones in BackfillResumeIDs. The next run continues there.
 type Progress struct {
-	CursorAt         string
-	BackfillNewestAt string
-	BackfillResumeAt string
+	CursorAt          string
+	BackfillNewestAt  string
+	BackfillResumeAt  string
+	BackfillResumeIDs []string
 }
 
-// Reached reports whether a list time is at or before the cursor, so the rest of the list is too.
-func (p Progress) Reached(at string) bool {
-	return at != "" && at <= p.CursorAt
+// Started reports whether an earlier run has recorded anything.
+func (p Progress) Started() bool {
+	return p.CursorAt != "" || p.BackfillNewestAt != "" || p.BackfillResumeAt != "" || len(p.BackfillResumeIDs) > 0
 }
 
-// Fetched reports whether an earlier run that stopped at its limit fetched this list time.
-func (p Progress) Fetched(at string) bool {
-	return at > p.BackfillResumeAt && at <= p.BackfillNewestAt
+// Reached reports whether an item is at or before the cursor, so the rest of the list is too.
+func (p Progress) Reached(item Item) bool {
+	return item.UpdatedAt != "" && item.UpdatedAt <= p.CursorAt
+}
+
+// Fetched reports whether an earlier run that stopped at its limit fetched this version of an item.
+func (p Progress) Fetched(item Item) bool {
+	if item.UpdatedAt == p.BackfillResumeAt {
+		return slices.Contains(p.BackfillResumeIDs, item.ID)
+	}
+	return item.UpdatedAt > p.BackfillResumeAt && item.UpdatedAt <= p.BackfillNewestAt
 }
 
 // Finish is the progress after a run that got to the cursor or to the end of the list.
-func (p Progress) Finish(newest string) Progress {
-	return Progress{CursorAt: max(p.CursorAt, p.BackfillNewestAt, newest)}
+func (p Progress) Finish(fetched []Item) Progress {
+	return Progress{CursorAt: max(p.CursorAt, p.BackfillNewestAt, Newest(fetched))}
 }
 
-// Stop is the progress after a run that hit its limit. next is the newest list time it left
-// unfetched. Without one there is no place to resume from, so nothing moves.
-func (p Progress) Stop(newest, next string) Progress {
-	if next == "" {
-		return p
-	}
-	return Progress{
+// Stop is the progress after a run that hit its limit and left items unfetched.
+func (p Progress) Stop(fetched, left []Item) Progress {
+	next := Progress{
 		CursorAt:         p.CursorAt,
-		BackfillNewestAt: max(p.BackfillNewestAt, newest),
-		BackfillResumeAt: next,
+		BackfillNewestAt: max(p.BackfillNewestAt, Newest(fetched)),
+		BackfillResumeAt: Newest(left),
 	}
+	if next.BackfillResumeAt == p.BackfillResumeAt {
+		next.BackfillResumeIDs = slices.Clone(p.BackfillResumeIDs)
+	}
+	for _, item := range fetched {
+		if item.UpdatedAt == next.BackfillResumeAt {
+			next.BackfillResumeIDs = append(next.BackfillResumeIDs, item.ID)
+		}
+	}
+	return next
+}
+
+// Newest is the latest update time among items, or empty when none has one.
+func Newest(items []Item) string {
+	at := ""
+	for _, item := range items {
+		at = max(at, item.UpdatedAt)
+	}
+	return at
 }

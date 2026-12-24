@@ -52,7 +52,7 @@ requests).
 | Spec | Covered Files | Invariants | Explicit Bounds |
 | :--- | :--- | :--- | :--- |
 | `WebSyncCursorLifecycle.tla` / `.cfg` | `internal/app/app.go`, `internal/archive/write.go`, `internal/sync/chatgptweb/live.go`, `internal/sync/claudeweb/live.go` | `TypeOK`, `NoSkippedPageItem`, `CursorMonotonic`, `NoCursorPastUnfetched`, `CappedRunKeepsCursor`, `AtomicSyncConsistency`, `NoLeakedTempFileOnHandledExit` | `PageSize = 2`, `MaxConversations = 3`, `FeedLen = 4`, `MaxRuns = 2`, timestamps in `0..2` |
-| `WebSyncBackfillLifecycle.tla` / `.cfg` | `internal/sync/websync/progress.go`, `internal/sync/chatgptweb/live.go`, `internal/sync/claudeweb/live.go` | `TypeOK`, `NothingCoveredIsUnfetched`, `FinishedRunCoversTheList`, `EverythingIsFetchedInTheEnd` | 3 conversations, `Limit = 1`, `MaxTime = 3` |
+| `WebSyncBackfillLifecycle.tla` / `.cfg` | `internal/sync/websync/progress.go`, `internal/sync/chatgptweb/live.go`, `internal/sync/claudeweb/live.go` | `TypeOK`, `NothingCoveredIsUnfetched`, `FinishedRunCoversTheList`, `EverythingIsFetchedInTheEnd` | 3 conversations, `Limit = 1`, `MaxTime = 2` |
 
 ### Browser Profile Launch and CDP Session Lifecycle
 
@@ -79,6 +79,9 @@ requests).
 - **OS PID reuse after successful launch:** `BrowserLaunchCDPLifecycle.tla`
   models process reaping during `LaunchProfile` startup and failure paths; it
   excludes manual `LaunchResult.Stop()` calls long after a successful launch.
+- **Changes between list pages:** `WebSyncBackfillLifecycle.tla` reads the list
+  in one step. `TestFetchLiveCappedRunsNeverSkipAConversation` changes
+  conversations while the Go code reads the pages.
 - **Browser internals and external provider APIs:** Cookies, TLS transport,
   page JavaScript execution, and provider-side list ordering are outside the
   model boundary.

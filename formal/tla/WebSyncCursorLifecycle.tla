@@ -97,7 +97,7 @@ StartPaginatedSync == \* internal/app/app.go:947
     /\ UNCHANGED <<tempFile, dbCursorKind, dbCursorAt, highWatermark, dbSyncEpoch, dbStatusEpoch>>
 
 \* Load existing provider_updated_at cursor and begin seeded app-cache detail sync.
-StartSeededSync == \* internal/sync/chatgptweb/live.go:154
+StartSeededSync == \* internal/sync/chatgptweb/live.go:157
     /\ phase = "idle"
     /\ runsLeft > 0
     /\ LET loaded == IF dbCursorKind = "provider_updated_at" THEN dbCursorAt ELSE 0
@@ -132,7 +132,7 @@ StartCapturedSourceImport == \* internal/app/app.go:921
 \* Process one whole list page. Details are fetched until MaxConversations; an
 \* accessible item past that is left for the next run and never read for its
 \* timestamp, so an unfetched item cannot move the cursor.
-FetchListPage == \* internal/sync/chatgptweb/live.go:164
+FetchListPage == \* internal/sync/chatgptweb/live.go:168
     /\ phase = "paginating"
     /\ ~capped
     /\ offset < FeedLen
@@ -154,7 +154,7 @@ FetchListPage == \* internal/sync/chatgptweb/live.go:164
                               highWatermark, dbSyncEpoch, dbStatusEpoch, runsLeft>>
 
 \* Stop pagination because an item timestamp is <= cursorAfter (older or equal).
-StopAtCursorWatermark == \* internal/sync/claudeweb/live.go:198
+StopAtCursorWatermark == \* internal/sync/claudeweb/live.go:205
     /\ phase = "paginating"
     /\ cursorAfter > 0
     /\ fetched = 0
@@ -168,7 +168,7 @@ StopAtCursorWatermark == \* internal/sync/claudeweb/live.go:198
 
 \* Complete seeded detail fetch (or all inaccessible). The IDs come from the app
 \* cache, not from the list, so their timestamps never reach the cursor.
-FinishSeededFetch == \* internal/sync/chatgptweb/live.go:248
+FinishSeededFetch == \* internal/sync/chatgptweb/live.go:265
     /\ phase = "seeded_fetch"
     /\ \E okCount \in 0..1 :
         /\ fetched' = okCount
@@ -180,7 +180,7 @@ FinishSeededFetch == \* internal/sync/chatgptweb/live.go:248
 
 \* Write private temp batch JSON file when paginated sync fetched >= 1 conversation
 \* and stopped at its limit, at the end of the list, or at the cursor.
-WriteTempBatch == \* internal/app/app.go:1012
+WriteTempBatch == \* internal/app/app.go:1014
     /\ phase = "paginating"
     /\ fetched > 0
     /\ (capped \/ offset = FeedLen \/ cursorAfter > 0)
@@ -192,7 +192,7 @@ WriteTempBatch == \* internal/app/app.go:1012
                    highWatermark, dbSyncEpoch, dbStatusEpoch, runsLeft>>
 
 \* All paginated items were inaccessible (403/404/410) or filtered -> enter no_changes.
-EnterNoChanges == \* internal/sync/chatgptweb/live.go:236
+EnterNoChanges == \* internal/sync/chatgptweb/live.go:253
     /\ phase = "paginating"
     /\ fetched = 0
     /\ (cursorAfter > 0 \/ skippedInacc > 0)
@@ -205,7 +205,7 @@ EnterNoChanges == \* internal/sync/chatgptweb/live.go:236
 \* Atomic single-transaction commit of conversations, monotonic provider_updated_at
 \* cursor, and inaccessible statuses, followed by defer cleanup() of the temp file.
 \* A run that stopped at its limit stores where to resume and keeps the cursor.
-CommitLiveSyncAtomic == \* internal/archive/write.go:109
+CommitLiveSyncAtomic == \* internal/archive/write.go:110
     /\ phase = "temp_written"
     /\ tempFile = "present"
     /\ LET nextKind ==
@@ -228,7 +228,7 @@ CommitLiveSyncAtomic == \* internal/archive/write.go:109
 
 \* Handled transaction rollback (parse error, invalid status, or SQLite error):
 \* database stays completely unchanged and defer cleanup() removes temp file.
-RollbackLiveSyncAtomic == \* internal/app/app.go:1016
+RollbackLiveSyncAtomic == \* internal/app/app.go:1018
     /\ phase = "temp_written"
     /\ tempFile = "present"
     /\ tempFile' = "absent"
@@ -238,7 +238,7 @@ RollbackLiveSyncAtomic == \* internal/app/app.go:1016
                    highWatermark, dbSyncEpoch, dbStatusEpoch, runsLeft>>
 
 \* Atomic single-transaction commit of no-change check (inaccessible statuses + monotonic cursor).
-CommitNoChangesAtomic == \* internal/archive/write.go:219
+CommitNoChangesAtomic == \* internal/archive/write.go:220
     /\ phase = "no_changes"
     /\ LET nextKind ==
                IF maxObservedAt > 0 THEN "provider_updated_at"
@@ -257,7 +257,7 @@ CommitNoChangesAtomic == \* internal/archive/write.go:219
                    maxProcessedTs, cursorAfter, tempFile, runsLeft>>
 
 \* Captured --source import preserves an existing provider_updated_at cursor rather than clobbering it.
-CommitCapturedSourceAtomic == \* internal/archive/write.go:331
+CommitCapturedSourceAtomic == \* internal/archive/write.go:341
     /\ phase = "source_import"
     /\ dbCursorKind' = IF dbCursorKind = "provider_updated_at" THEN "provider_updated_at" ELSE "source_hash"
     /\ dbCursorAt' = IF dbCursorKind = "provider_updated_at" THEN dbCursorAt ELSE 0

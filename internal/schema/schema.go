@@ -179,6 +179,7 @@ var migrationV3 = []string{
 var migrationV4 = []string{
 	`alter table sync_state add column backfill_newest_at text`,
 	`alter table sync_state add column backfill_resume_at text`,
+	`alter table sync_state add column backfill_resume_ids text`,
 	`update sync_state set cursor_kind = '', cursor_value = '', cursor_at = null where cursor_kind = 'provider_updated_at'`,
 }
 
