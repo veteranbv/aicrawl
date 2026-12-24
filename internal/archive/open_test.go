@@ -2,6 +2,8 @@ package archive
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -81,6 +83,33 @@ func TestOpenWaitsLongEnoughForALargeImport(t *testing.T) {
 	}
 }
 
+func TestOpenWaitsWhileAnotherCommandCreatesTheArchive(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "archive.db")
+	other, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("open other: %v", err)
+	}
+	defer other.Close()
+	other.SetMaxOpenConns(1)
+	// A write lock on an archive that does not use WAL yet. SQLite reports it at once.
+	if _, err := other.Exec(`begin immediate`); err != nil {
+		t.Fatalf("lock: %v", err)
+	}
+	released := make(chan error, 1)
+	time.AfterFunc(200*time.Millisecond, func() {
+		_, err := other.Exec(`commit`)
+		released <- err
+	})
+	ar, err := Open(context.Background(), path)
+	if err != nil {
+		t.Fatalf("open archive: %v", err)
+	}
+	defer ar.Close()
+	if err := <-released; err != nil {
+		t.Fatalf("release lock: %v", err)
+	}
+}
+
 func TestOpenNewArchiveFromSeveralCommands(t *testing.T) {
 	ctx := context.Background()
 	for round := 0; round < 5; round++ {
@@ -107,6 +136,46 @@ func TestOpenNewArchiveFromSeveralCommands(t *testing.T) {
 				t.Fatalf("round %d, command %d: %v", round, i, err)
 			}
 		}
+	}
+}
+
+func TestOpenUsesTheConfiguredFile(t *testing.T) {
+	ctx := context.Background()
+	for _, name := range []string{"archive#1.db", "a%20b.db", "50%.db", "what?.db", "with space.db", "a&b=c.db"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "folder", name)
+			ar, err := Open(ctx, path)
+			if err != nil {
+				t.Fatalf("open archive: %v", err)
+			}
+			if err := importOne(ctx, ar, dir, "one", nil); err != nil {
+				t.Fatalf("import: %v", err)
+			}
+			if err := ar.Close(); err != nil {
+				t.Fatalf("close: %v", err)
+			}
+			entries, err := os.ReadDir(filepath.Dir(path))
+			if err != nil || len(entries) != 1 || entries[0].Name() != name {
+				t.Fatalf("files = %v, %v, want only %s", entries, err, name)
+			}
+			info, err := os.Stat(path)
+			if err != nil || info.Size() == 0 || info.Mode().Perm() != 0o600 {
+				t.Fatalf("archive = %v, %v, want a private file with the data", info, err)
+			}
+			reader, err := OpenReadOnly(ctx, path)
+			if err != nil {
+				t.Fatalf("open read-only: %v", err)
+			}
+			defer reader.Close()
+			var count int
+			if err := reader.DB().QueryRow(`select count(*) from conversations`).Scan(&count); err != nil || count != 1 {
+				t.Fatalf("read %d conversations, %v, want 1", count, err)
+			}
+		})
+	}
+	if _, err := OpenReadOnly(ctx, filepath.Join(t.TempDir(), "missing.db")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("open missing archive: %v, want not exist", err)
 	}
 }
 

@@ -46,12 +46,12 @@ func Open(ctx context.Context, path string) (*Archive, error) {
 // once while another command writes.
 func openForWriting(ctx context.Context, path string) (*store.Store, error) {
 	path = strings.TrimSpace(path)
-	if path != "" && path != ":memory:" && !strings.HasPrefix(path, "file:") {
+	if isPlainPath(path) {
 		// The store does this only for plain paths, not for the file: form that takes options.
 		if err := ensurePrivateFile(path); err != nil {
 			return nil, err
 		}
-		path = "file:" + path + "?_txlock=immediate"
+		path = fileURI(path) + "?_txlock=immediate"
 	}
 	// SQLite does not wait while another command sets up a new archive, so this does.
 	for deadline := time.Now().Add(lockWait); ; {
@@ -65,6 +65,16 @@ func openForWriting(ctx context.Context, path string) (*store.Store, error) {
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
+}
+
+func isPlainPath(path string) bool {
+	return path != "" && path != ":memory:" && !strings.HasPrefix(path, "file:")
+}
+
+// fileURI escapes what SQLite would read as something else than a part of the file name. It would
+// open "archive" for "archive#1.db", and "a b.db" for "a%20b.db".
+func fileURI(path string) string {
+	return "file:" + strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23").Replace(filepath.Clean(path))
 }
 
 func ensurePrivateFile(path string) error {
@@ -91,6 +101,13 @@ func isBusy(err error) bool {
 }
 
 func OpenReadOnly(ctx context.Context, path string) (*Archive, error) {
+	path = strings.TrimSpace(path)
+	if isPlainPath(path) {
+		if _, err := os.Stat(path); err != nil {
+			return nil, fmt.Errorf("open archive: %w", err)
+		}
+		path = fileURI(path)
+	}
 	st, err := store.OpenReadOnly(ctx, path)
 	if err != nil {
 		return nil, err
