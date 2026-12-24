@@ -2,6 +2,7 @@ package chatgptexport
 
 import (
 	"bufio"
+	"cmp"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -267,18 +268,7 @@ func parseConversation(raw json.RawMessage, index int) (archive.Conversation, []
 	}
 	currentPath, pathKnown, pathWarnings := deriveCurrentPath(conversation.CurrentNodeID, parentByNode, knownNodes)
 	warnings = append(warnings, pathWarnings...)
-	sort.Slice(records, func(i, j int) bool {
-		if records[i].createdAt != records[j].createdAt {
-			if records[i].createdAt == "" {
-				return false
-			}
-			if records[j].createdAt == "" {
-				return true
-			}
-			return records[i].createdAt < records[j].createdAt
-		}
-		return records[i].rawID < records[j].rawID
-	})
+	sortRecords(records, knownNodes)
 	nodeMessages := map[string]string{}
 	for i, record := range records {
 		messageID := "chatgpt:" + rawID + ":" + record.rawID
@@ -305,6 +295,44 @@ func parseConversation(raw json.RawMessage, index int) (archive.Conversation, []
 	}
 	conversation.Edges = deriveEdges(rawID, conversationID, records, nodeMessages)
 	return conversation, warnings, nil
+}
+
+// sortRecords orders the messages of a conversation by time, and always puts a message after its parent.
+// The times alone do not do that: a question can have a later time than its answer, or none.
+func sortRecords(records []nodeRecord, knownNodes map[string]bool) {
+	type place struct {
+		at    string
+		depth int
+	}
+	children := map[string][]nodeRecord{}
+	for _, record := range records {
+		parent := record.parentRawID
+		if !knownNodes[parent] {
+			parent = ""
+		}
+		children[parent] = append(children[parent], record)
+	}
+	// Messages that are their own ancestors are never reached. They keep their own time.
+	places := map[string]place{}
+	for _, record := range records {
+		places[record.rawID] = place{at: record.createdAt}
+	}
+	reached := map[string]bool{"": true}
+	for queue := []string{""}; len(queue) > 0; queue = queue[1:] {
+		parent := places[queue[0]]
+		for _, record := range children[queue[0]] {
+			if reached[record.rawID] {
+				continue
+			}
+			reached[record.rawID] = true
+			places[record.rawID] = place{at: max(record.createdAt, parent.at), depth: parent.depth + 1}
+			queue = append(queue, record.rawID)
+		}
+	}
+	sort.Slice(records, func(i, j int) bool {
+		a, b := places[records[i].rawID], places[records[j].rawID]
+		return cmp.Or(cmp.Compare(a.at, b.at), cmp.Compare(a.depth, b.depth), cmp.Compare(records[i].rawID, records[j].rawID)) < 0
+	})
 }
 
 func parseNode(raw json.RawMessage, key, conversationID, conversationRawID string) (nodeRecord, []string, error) {

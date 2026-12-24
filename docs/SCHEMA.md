@@ -88,7 +88,7 @@ Important columns:
 - `parent_id`: best-effort direct parent reference when present.
 - `role`: normalized role.
 - `sender`: optional provider sender display value.
-- `ordinal`: deterministic order within the conversation.
+- `ordinal`: deterministic order within the conversation. ChatGPT messages are in the order of their times, and always after their parent. A conversation that an earlier version archived keeps its order until a new export or a sync brings it again.
 - `is_current_path`: whether the message is on the known current path.
 - `is_path_known`: whether path membership is known. If no message of a conversation is on the current path, `--path current` shows only the messages for which this is `0`.
 - `text`: normalized searchable transcript projection.
