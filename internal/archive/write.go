@@ -482,6 +482,10 @@ func upsertConversation(ctx context.Context, tx *sql.Tx, sourceKind, importID, n
 	if strings.TrimSpace(raw) == "" {
 		raw = "{}"
 	}
+	older, err := hasNewerCopy(ctx, tx, conversation.ID, conversation.UpdatedAt)
+	if err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `insert into conversations (
 		id, provider, account_id, raw_id, title, created_at, updated_at, current_node_id,
 		raw_payload, first_import_id, last_import_id, last_seen_at, message_count
@@ -495,16 +499,17 @@ func upsertConversation(ctx context.Context, tx *sql.Tx, sourceKind, importID, n
 		raw_payload = excluded.raw_payload,
 		last_import_id = excluded.last_import_id,
 		last_seen_at = excluded.last_seen_at,
-		message_count = excluded.message_count`,
+		message_count = excluded.message_count
+	where not ?`,
 		conversation.ID, conversation.Provider, conversation.AccountID, conversation.RawID, conversation.Title,
-		conversation.CreatedAt, conversation.UpdatedAt, conversation.CurrentNodeID, raw, importID, importID, now, len(conversation.Messages)); err != nil {
+		conversation.CreatedAt, conversation.UpdatedAt, conversation.CurrentNodeID, raw, importID, importID, now, len(conversation.Messages), older); err != nil {
 		return fmt.Errorf("upsert conversation %s: %w", conversation.ID, err)
 	}
 	if err := upsertConversationSyncStatus(ctx, tx, sourceKind, conversation.Provider, conversation.RawID, conversation.ID, "seen", 0, importID, now); err != nil {
 		return err
 	}
 	for _, message := range conversation.Messages {
-		if err := upsertMessage(ctx, tx, importID, now, conversation.ID, message); err != nil {
+		if err := upsertMessage(ctx, tx, importID, now, conversation.ID, message, older); err != nil {
 			return err
 		}
 	}
@@ -517,7 +522,7 @@ func upsertConversation(ctx context.Context, tx *sql.Tx, sourceKind, importID, n
 		}
 	}
 	for _, attachment := range conversation.Attachments {
-		if err := upsertAttachment(ctx, tx, importID, now, conversation.ID, attachment); err != nil {
+		if err := upsertAttachment(ctx, tx, importID, now, conversation.ID, attachment, older); err != nil {
 			return err
 		}
 	}
@@ -525,6 +530,27 @@ func upsertConversation(ctx context.Context, tx *sql.Tx, sourceKind, importID, n
 		return err
 	}
 	return nil
+}
+
+// HasNewerCopy reports whether the archive holds a newer copy of a conversation than the one that was
+// updated at updatedAt. An import of the older copy adds what is missing and replaces nothing. If one
+// of the two has no update time, it is not known which is newer, and the answer is false.
+func (a *Archive) HasNewerCopy(ctx context.Context, conversationID, updatedAt string) (bool, error) {
+	return hasNewerCopy(ctx, a.DB(), conversationID, updatedAt)
+}
+
+func hasNewerCopy(ctx context.Context, db rowQuerier, conversationID, updatedAt string) (bool, error) {
+	var newer bool
+	if err := db.QueryRowContext(ctx, `select exists (
+		select 1 from conversations where id = ? and updated_at > nullif(?, '')
+	)`, conversationID, updatedAt).Scan(&newer); err != nil {
+		return false, fmt.Errorf("compare with the archived copy of conversation %s: %w", conversationID, err)
+	}
+	return newer, nil
+}
+
+type rowQuerier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
 func upsertConversationSyncStatus(ctx context.Context, tx *sql.Tx, sourceKind, provider, rawID, conversationID, status string, httpStatus int, importID, now string) error {
@@ -558,7 +584,7 @@ func refreshConversationMessageCount(ctx context.Context, tx *sql.Tx, conversati
 	return nil
 }
 
-func upsertMessage(ctx context.Context, tx *sql.Tx, importID, now, conversationID string, message Message) error {
+func upsertMessage(ctx context.Context, tx *sql.Tx, importID, now, conversationID string, message Message, older bool) error {
 	if message.ID == "" || message.Provider == "" || message.RawID == "" {
 		return fmt.Errorf("message is missing a stable ID")
 	}
@@ -569,6 +595,10 @@ func upsertMessage(ctx context.Context, tx *sql.Tx, importID, now, conversationI
 	}
 	if message.Role == "" {
 		message.Role = "unknown"
+	}
+	if older && message.IsPathKnown {
+		// Only a message that the newer copy does not have is added, so it is not on the current path.
+		message.IsCurrentPath = false
 	}
 	if _, err := tx.ExecContext(ctx, `insert into messages (
 		id, provider, conversation_id, raw_id, parent_id, role, sender, created_at, updated_at,
@@ -586,10 +616,11 @@ func upsertMessage(ctx context.Context, tx *sql.Tx, importID, now, conversationI
 		text = excluded.text,
 		raw_payload = excluded.raw_payload,
 		last_import_id = excluded.last_import_id,
-		last_seen_at = excluded.last_seen_at`,
+		last_seen_at = excluded.last_seen_at
+	where not ?`,
 		message.ID, message.Provider, conversationID, message.RawID, message.ParentID, message.Role, message.Sender,
 		message.CreatedAt, message.UpdatedAt, message.Ordinal, boolInt(message.IsCurrentPath), boolInt(message.IsPathKnown),
-		text, raw, importID, importID, now); err != nil {
+		text, raw, importID, importID, now, older); err != nil {
 		return fmt.Errorf("upsert message %s: %w", message.ID, err)
 	}
 	contentHash := sha256.Sum256([]byte(text + "\x00" + raw))
@@ -646,7 +677,7 @@ func upsertEdge(ctx context.Context, tx *sql.Tx, importID, now, conversationID s
 	return nil
 }
 
-func upsertAttachment(ctx context.Context, tx *sql.Tx, importID, now, conversationID string, attachment Attachment) error {
+func upsertAttachment(ctx context.Context, tx *sql.Tx, importID, now, conversationID string, attachment Attachment, older bool) error {
 	raw := string(attachment.RawPayload)
 	if strings.TrimSpace(raw) == "" {
 		raw = "{}"
@@ -664,9 +695,10 @@ func upsertAttachment(ctx context.Context, tx *sql.Tx, importID, now, conversati
 		text = excluded.text,
 		raw_payload = excluded.raw_payload,
 		last_import_id = excluded.last_import_id,
-		last_seen_at = excluded.last_seen_at`,
+		last_seen_at = excluded.last_seen_at
+	where not ?`,
 		attachment.ID, attachment.Provider, conversationID, attachment.MessageID, attachment.Kind,
-		attachment.Filename, attachment.MimeType, text, raw, importID, importID, now)
+		attachment.Filename, attachment.MimeType, text, raw, importID, importID, now, older)
 	if err != nil {
 		return fmt.Errorf("upsert attachment %s: %w", attachment.ID, err)
 	}
