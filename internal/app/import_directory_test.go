@@ -54,11 +54,8 @@ func TestDirectoryImportContinuesPastABadSource(t *testing.T) {
 		name  string
 		spoil func(t *testing.T, root string)
 	}{
-		{"last line cut off", func(t *testing.T, root string) {
-			writeSource(t, filepath.Join(root, "b", "private-name.jsonl"), good[:len(good)-20])
-		}},
-		{"broken line in the middle", func(t *testing.T, root string) {
-			writeSource(t, filepath.Join(root, "b", "private-name.jsonl"), strings.Replace(good, "\n", "\n{broken\n", 1))
+		{"nothing but a cut off line", func(t *testing.T, root string) {
+			writeSource(t, filepath.Join(root, "b", "private-name.jsonl"), good[:50])
 		}},
 		{"unreadable file", func(t *testing.T, root string) {
 			path := filepath.Join(root, "b", "private-name.jsonl")

@@ -389,6 +389,7 @@ func parseJSONLReader(r io.Reader, fallbackID string) (archive.Conversation, []s
 	var rawConversation json.RawMessage
 	var messages []archive.Message
 	skippedNoText := 0
+	var damage localtext.Damage
 	for lineNumber := 1; ; lineNumber++ {
 		line, err := reader.ReadBytes('\n')
 		if err != nil && len(line) == 0 {
@@ -406,7 +407,11 @@ func parseJSONLReader(r io.Reader, fallbackID string) (archive.Conversation, []s
 		}
 		var object map[string]json.RawMessage
 		if err := json.Unmarshal(line, &object); err != nil {
-			return archive.Conversation{}, nil, fmt.Errorf("parse Hermes JSONL line %d: %w", lineNumber, err)
+			damage.Add(fmt.Errorf("parse Hermes JSONL line %d: %w", lineNumber, err))
+			if lineNumber == 1 {
+				return archive.Conversation{}, nil, damage.Err() // it can be the line with the session ID
+			}
+			continue
 		}
 		if platform == "" {
 			platform = localtext.StringField(object, "platform")
@@ -433,6 +438,9 @@ func parseJSONLReader(r io.Reader, fallbackID string) (archive.Conversation, []s
 			break
 		}
 	}
+	if len(messages) == 0 && damage.Err() != nil {
+		return archive.Conversation{}, nil, damage.Err()
+	}
 	if len(messages) == 0 {
 		return archive.Conversation{}, nil, fmt.Errorf("Hermes JSONL contains no importable messages: %w", archive.ErrNoImportable)
 	}
@@ -447,6 +455,7 @@ func parseJSONLReader(r io.Reader, fallbackID string) (archive.Conversation, []s
 	if skippedNoText > 0 {
 		warnings = append(warnings, fmt.Sprintf("skipped %d Hermes JSONL messages without visible text", skippedNoText))
 	}
+	warnings = append(warnings, damage.Warnings("a Hermes session")...)
 	warnings = append(warnings, timeWarnings(nil, messages)...)
 	return archive.Conversation{
 		ID:         conversationID,

@@ -47,6 +47,7 @@ func parseReader(r io.Reader, fallbackID string) (archive.Conversation, []string
 	var messages []archive.Message
 	warnings := []string{}
 	skippedNoText := 0
+	var damage localtext.Damage
 	for ordinal := 0; ; ordinal++ {
 		line, err := reader.ReadBytes('\n')
 		if err != nil && len(line) == 0 {
@@ -64,7 +65,11 @@ func parseReader(r io.Reader, fallbackID string) (archive.Conversation, []string
 		}
 		var object map[string]json.RawMessage
 		if err := json.Unmarshal(line, &object); err != nil {
-			return archive.Conversation{}, nil, fmt.Errorf("parse OpenClaw JSONL line %d: %w", ordinal+1, err)
+			damage.Add(fmt.Errorf("parse OpenClaw JSONL line %d: %w", ordinal+1, err))
+			if len(rawConversation) == 0 {
+				return archive.Conversation{}, nil, damage.Err() // it can be the line with the session ID
+			}
+			continue
 		}
 		eventType := localtext.StringField(object, "type")
 		if eventType == "session" {
@@ -89,12 +94,16 @@ func parseReader(r io.Reader, fallbackID string) (archive.Conversation, []string
 		}
 		messages = append(messages, message)
 	}
+	if len(messages) == 0 && damage.Err() != nil {
+		return archive.Conversation{}, nil, damage.Err()
+	}
 	if len(messages) == 0 {
 		return archive.Conversation{}, nil, fmt.Errorf("OpenClaw JSONL contains no importable messages: %w", archive.ErrNoImportable)
 	}
 	if skippedNoText > 0 {
 		warnings = append(warnings, fmt.Sprintf("skipped %d OpenClaw messages without visible text", skippedNoText))
 	}
+	warnings = append(warnings, damage.Warnings("an OpenClaw session")...)
 	conversationID := Provider + ":" + rawID
 	for i := range messages {
 		messages[i].ConversationID = conversationID
