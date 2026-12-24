@@ -92,7 +92,7 @@ Live CDP fetches do not copy cookies, bearer tokens, session headers, or browser
 
 Live list and organization calls must return successful provider responses. Individual conversation detail calls that return 403, 404, or 410 are skipped so deleted, archived, or inaccessible conversations do not block importing the rest of the batch. Those skipped detail observations are recorded in `conversation_sync_status` as `inaccessible`; successful imported conversations are recorded as `seen`. Neither path triggers destructive archive deletion.
 
-`schedule launchd` writes a macOS LaunchAgent plist that periodically invokes bounded `sync web` with either a configured CDP URL or a dedicated profile path. It does not load the agent or automate provider login.
+`schedule launchd` writes a macOS LaunchAgent plist that periodically invokes bounded `sync web` with either a configured CDP URL or a dedicated profile path. It does not load the agent or automate provider login. The plist holds full paths and the config, archive and `XDG_*_HOME` folders of the shell that wrote it, and sends errors to a private log file.
 
 For local transcript roots, `schedule launchd --import-path <path> --provider <provider>` writes a LaunchAgent that periodically runs `aicrawl import <path> --provider <provider> --json`. `schedule launchd --local-defaults` discovers standard local roots that exist, including separate Claude Code CLI and Claude desktop/local-agent roots, and writes the matching import LaunchAgents in one pass. This gives OpenClaw, Codex, Gemini, Claude Code/Claude desktop local-agent, Cursor, and Hermes roots the same keep-current operating path as browser sync while relying on archive import idempotency to avoid duplicate rows.
 

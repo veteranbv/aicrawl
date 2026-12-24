@@ -79,7 +79,7 @@ Init ==
     /\ runsLeft = MaxRuns
 
 \* Load existing provider_updated_at cursor and begin paginated live sync.
-StartPaginatedSync == \* internal/app/app.go:951
+StartPaginatedSync == \* internal/app/app.go:955
     /\ phase = "idle"
     /\ runsLeft > 0
     /\ LET loaded == IF dbCursorKind = "provider_updated_at" THEN dbCursorAt ELSE 0
@@ -113,7 +113,7 @@ StartSeededSync == \* internal/sync/chatgptweb/live.go:159
     /\ UNCHANGED <<dbCursorKind, dbCursorAt, highWatermark, dbSyncEpoch, dbStatusEpoch>>
 
 \* Captured --source import sharing the same web source_kind.
-StartCapturedSourceImport == \* internal/app/app.go:925
+StartCapturedSourceImport == \* internal/app/app.go:929
     /\ phase = "idle"
     /\ runsLeft > 0
     /\ phase' = "source_import"
@@ -178,7 +178,7 @@ FinishSeededFetch == \* internal/sync/chatgptweb/live.go:267
 
 \* A paginated sync fetched >= 1 conversation and stopped at its limit, at the end
 \* of the list, or at the cursor.
-FinishPaginatedFetch == \* internal/app/app.go:1021
+FinishPaginatedFetch == \* internal/app/app.go:1025
     /\ phase = "paginating"
     /\ fetched > 0
     /\ (capped \/ offset = FeedLen \/ cursorAfter > 0)

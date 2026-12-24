@@ -83,7 +83,7 @@ func BuildSessionPlan(opts SessionOptions) (SessionPlan, error) {
 		},
 	}
 	if strings.TrimSpace(opts.CDPURL) != "" {
-		if err := validateCDPURL(opts.CDPURL); err != nil {
+		if err := ValidateCDPURL(opts.CDPURL); err != nil {
 			return SessionPlan{}, err
 		}
 		plan.AuthState = "cdp_attach_configured"
@@ -107,10 +107,10 @@ func BuildSessionPlan(opts SessionOptions) (SessionPlan, error) {
 	return plan, nil
 }
 
-func validateCDPURL(raw string) error {
+func ValidateCDPURL(raw string) error {
 	parsed, err := url.Parse(raw)
 	if err != nil {
-		return fmt.Errorf("--cdp-url is not a valid URL: %w", err)
+		return fmt.Errorf("--cdp-url is not a valid URL")
 	}
 	switch parsed.Scheme {
 	case "http", "https", "ws", "wss":
