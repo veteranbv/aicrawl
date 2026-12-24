@@ -1815,6 +1815,22 @@ func TestSyncWebCappedRunsReachEveryConversation(t *testing.T) {
 	}
 }
 
+func TestSyncWebStartsOverWhenTheListHasNoTimes(t *testing.T) {
+	for _, provider := range []string{"chatgpt", "claude"} {
+		t.Run(provider, func(t *testing.T) {
+			feed := &fakeFeed{provider: provider, ids: []string{"c1", "c2", "c3"}, untimed: true}
+			sync, _ := feed.start(t)
+			for range 6 {
+				sync("--max-conversations", "1")
+			}
+			// Without times a change does not show in the list, so every conversation is due again.
+			if got := strings.Join(feed.details, " "); got != "c3 c2 c1 c3 c2 c1" {
+				t.Fatalf("fetched details %q, want every conversation in turn", got)
+			}
+		})
+	}
+}
+
 func TestSyncWebAppCacheRunDoesNotHideOtherConversations(t *testing.T) {
 	feed := &fakeFeed{provider: "chatgpt", ids: []string{"cached-id-1", "cached-id-2", "cached-id-3", "cached-id-4"}}
 	sync, archived := feed.start(t)
@@ -2190,7 +2206,8 @@ func newFakeChatGPTCDPServer(t *testing.T) *httptest.Server {
 type fakeFeed struct {
 	provider string
 	ids      []string
-	sameTime int // the first ids that share one update time
+	sameTime int  // the first ids that share one update time
+	untimed  bool // leave update times out
 	details  []string
 }
 
@@ -2212,6 +2229,12 @@ func (f *fakeFeed) respond(expression string) string {
 			if f.ids[i] == id {
 				at += max(i, f.sameTime-1)
 			}
+		}
+		if f.untimed {
+			return map[string]string{
+				"chatgpt": fmt.Sprintf(`{"id":%q,"mapping":{"n":{"id":"n","message":{"author":{"role":"user"},"content":{"parts":["hello"]}}}}}`, id),
+				"claude":  fmt.Sprintf(`{"uuid":%q,"chat_messages":[{"uuid":"m-%s","sender":"human","text":"hello"}]}`, id, id),
+			}[f.provider]
 		}
 		if f.provider == "claude" {
 			return fmt.Sprintf(`{"uuid":%q,"updated_at":%q,"chat_messages":[{"uuid":"m-%s","sender":"human","text":"hello"}]}`, id, time.Unix(int64(at), 0).UTC().Format(time.RFC3339), id)

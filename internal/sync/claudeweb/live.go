@@ -73,8 +73,10 @@ func (o LiveOptions) progress() websync.Progress {
 	return websync.Progress{CursorAt: o.CursorAfter, BackfillNewestAt: o.BackfillNewestAt, BackfillResumeAt: o.BackfillResumeAt, BackfillResumeIDs: o.BackfillResumeIDs}
 }
 
-func liveCursor(progress websync.Progress, candidates int) LiveCursor {
-	if !progress.Started() {
+// cursor is what the archive has to store after a run. It is empty only when there is nothing to
+// store and nothing to clear.
+func (o LiveOptions) cursor(progress websync.Progress, candidates int) LiveCursor {
+	if !progress.Started() && !o.progress().Started() {
 		return LiveCursor{}
 	}
 	return LiveCursor{
@@ -247,7 +249,7 @@ func FetchLiveWithCursor(ctx context.Context, fetcher Fetcher, opts LiveOptions)
 	} else {
 		progress = progress.Finish(fetched)
 	}
-	result.Cursor = liveCursor(progress, result.CandidateConversations)
+	result.Cursor = opts.cursor(progress, result.CandidateConversations)
 	if len(result.SkippedDetails) > 0 {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("skipped %d inaccessible Claude conversation details", len(result.SkippedDetails)))
 	}

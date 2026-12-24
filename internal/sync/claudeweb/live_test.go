@@ -462,16 +462,13 @@ func TestFetchLiveCappedRunsWithoutListTimesReachEveryConversation(t *testing.T)
 			if warned := len(result.Warnings) > 0; warned != (run < 2) {
 				t.Fatalf("run %d warnings = %q", run+1, result.Warnings)
 			}
-			if run < 2 && result.Cursor.Kind != "provider_updated_at" {
-				t.Fatalf("run %d cursor = %+v, want one that is read back", run+1, result.Cursor)
+			if result.Cursor.Kind != "provider_updated_at" {
+				t.Fatalf("run %d cursor = %+v, want one that is stored", run+1, result.Cursor)
 			}
 			cursor = result.Cursor
 		}
 		// The time in the details must not move the cursor.
-		want := LiveCursor{}
-		if cursorAt != "" {
-			want = LiveCursor{Kind: "provider_updated_at", Value: cursorAt, At: cursorAt, CandidateCount: 3}
-		}
+		want := LiveCursor{Kind: "provider_updated_at", Value: cursorAt, At: cursorAt, CandidateCount: 3}
 		if !reflect.DeepEqual(cursor, want) {
 			t.Fatalf("cursor = %+v, want %+v", cursor, want)
 		}

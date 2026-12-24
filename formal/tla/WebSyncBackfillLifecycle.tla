@@ -71,7 +71,7 @@ ConversationChanges ==
         updated' = [c \in Conversations |-> IF c \in S THEN Now + 1 ELSE updated[c]]
     /\ UNCHANGED <<stored, running, listed, progress>>
 
-StartListSync == \* internal/sync/chatgptweb/live.go:163
+StartListSync == \* internal/sync/chatgptweb/live.go:165
     /\ ~running
     /\ Now > 0
     /\ running' = TRUE
@@ -106,14 +106,14 @@ StopAtLimit == \* internal/sync/websync/progress.go:49
     /\ UNCHANGED cursor
 
 \* A failed run commits nothing.
-ListSyncFails == \* internal/sync/claudeweb/live.go:217
+ListSyncFails == \* internal/sync/claudeweb/live.go:219
     /\ running
     /\ running' = FALSE
     /\ listed' = Nothing
     /\ UNCHANGED <<updated, stored, progress>>
 
 \* IDs from the ChatGPT app cache say nothing about the rest of the list.
-SyncFromAppCache == \* internal/sync/chatgptweb/live.go:265
+SyncFromAppCache == \* internal/sync/chatgptweb/live.go:267
     /\ ~running
     /\ \E c \in Conversations :
         /\ updated[c] > stored[c]

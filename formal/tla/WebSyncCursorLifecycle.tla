@@ -97,7 +97,7 @@ StartPaginatedSync == \* internal/app/app.go:947
     /\ UNCHANGED <<tempFile, dbCursorKind, dbCursorAt, highWatermark, dbSyncEpoch, dbStatusEpoch>>
 
 \* Load existing provider_updated_at cursor and begin seeded app-cache detail sync.
-StartSeededSync == \* internal/sync/chatgptweb/live.go:157
+StartSeededSync == \* internal/sync/chatgptweb/live.go:159
     /\ phase = "idle"
     /\ runsLeft > 0
     /\ LET loaded == IF dbCursorKind = "provider_updated_at" THEN dbCursorAt ELSE 0
@@ -132,7 +132,7 @@ StartCapturedSourceImport == \* internal/app/app.go:921
 \* Process one whole list page. Details are fetched until MaxConversations; an
 \* accessible item past that is left for the next run and never read for its
 \* timestamp, so an unfetched item cannot move the cursor.
-FetchListPage == \* internal/sync/chatgptweb/live.go:168
+FetchListPage == \* internal/sync/chatgptweb/live.go:170
     /\ phase = "paginating"
     /\ ~capped
     /\ offset < FeedLen
@@ -154,7 +154,7 @@ FetchListPage == \* internal/sync/chatgptweb/live.go:168
                               highWatermark, dbSyncEpoch, dbStatusEpoch, runsLeft>>
 
 \* Stop pagination because an item timestamp is <= cursorAfter (older or equal).
-StopAtCursorWatermark == \* internal/sync/claudeweb/live.go:205
+StopAtCursorWatermark == \* internal/sync/claudeweb/live.go:207
     /\ phase = "paginating"
     /\ cursorAfter > 0
     /\ fetched = 0
@@ -168,7 +168,7 @@ StopAtCursorWatermark == \* internal/sync/claudeweb/live.go:205
 
 \* Complete seeded detail fetch (or all inaccessible). The IDs come from the app
 \* cache, not from the list, so their timestamps never reach the cursor.
-FinishSeededFetch == \* internal/sync/chatgptweb/live.go:265
+FinishSeededFetch == \* internal/sync/chatgptweb/live.go:267
     /\ phase = "seeded_fetch"
     /\ \E okCount \in 0..1 :
         /\ fetched' = okCount
@@ -192,7 +192,7 @@ WriteTempBatch == \* internal/app/app.go:1014
                    highWatermark, dbSyncEpoch, dbStatusEpoch, runsLeft>>
 
 \* All paginated items were inaccessible (403/404/410) or filtered -> enter no_changes.
-EnterNoChanges == \* internal/sync/chatgptweb/live.go:253
+EnterNoChanges == \* internal/sync/chatgptweb/live.go:255
     /\ phase = "paginating"
     /\ fetched = 0
     /\ (cursorAfter > 0 \/ skippedInacc > 0)
