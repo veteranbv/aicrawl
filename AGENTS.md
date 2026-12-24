@@ -31,6 +31,7 @@ Keep provider formats and the archive schema in this repo. Export and transcript
 | Rule | Test |
 | --- | --- |
 | Re-importing one file does not duplicate rows, and search treats `AND`, `OR`, `NOT`, `NEAR`, and `*` as words | `TestImportIdempotentAndReservedSearch` |
+| A directory import goes on past a source it cannot read or parse, reports it without its name, and exits with an error. It stops when the archive fails | `TestDirectoryImportContinuesPastABadSource`, `TestDirectoryImportReportsAnUnreadableFolderAsText`, `TestDirectoryImportAlwaysReportsFailures`, `TestDirectoryImportStopsWhenTheArchiveFails`, `TestImportStreamTellsSourceFromArchiveErrors` |
 | A newer SQLite `user_version` refuses to open | `TestMigrationUserVersionAndNewerFailFast` |
 | `aicrawl sql` rejects writes | `TestValidateReadOnlySQL` |
 | ZIP import rejects `..` and absolute paths | `TestReadJSONSourceRejectsZipTraversal`, `TestReadJSONSourceRejectsAbsoluteZipPaths` |

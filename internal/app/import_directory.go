@@ -9,7 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/openclaw/aicrawl/internal/archive"
@@ -22,11 +22,36 @@ type importDirectoryStats struct {
 	ImportedSources        int      `json:"imported_sources"`
 	AlreadyImportedSources int      `json:"already_imported_sources"`
 	SkippedSources         int      `json:"skipped_sources,omitempty"`
+	FailedSources          int      `json:"failed_sources,omitempty"`
 	Conversations          int      `json:"conversations"`
 	Messages               int      `json:"messages"`
 	Attachments            int      `json:"attachments"`
 	Warnings               []string `json:"warnings,omitempty"`
 	PrivacyReminder        string   `json:"privacy_reminder"`
+
+	failures sourceFailures
+}
+
+// importSource is one file to import, or a folder that could not be read.
+type importSource struct {
+	path string
+	err  error
+}
+
+// sourceFailures holds one line for each source that could not be imported. The lines give the
+// position of the source in path order and never its name.
+type sourceFailures []string
+
+func (f *sourceFailures) add(index, total int, path string, err error) {
+	reason := strings.ReplaceAll(err.Error(), path, "source")
+	*f = append(*f, fmt.Sprintf("source %d of %d: %s", index+1, total, reason))
+}
+
+func (f sourceFailures) err(total int) error {
+	if len(f) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%d of %d sources could not be imported\n%s", len(f), total, strings.Join(limitReportWarnings(f), "\n"))
 }
 
 func importSourceIsDir(path string) (bool, error) {
@@ -45,7 +70,7 @@ func inspectImportDirectory(root, provider string) (importDryRunReport, error) {
 	if err != nil {
 		return importDryRunReport{}, err
 	}
-	files, err := discoverImportSourceFiles(root, provider)
+	sources, err := discoverImportSources(root, provider)
 	if err != nil {
 		return importDryRunReport{}, err
 	}
@@ -53,25 +78,30 @@ func inspectImportDirectory(root, provider string) (importDryRunReport, error) {
 		DryRun:          true,
 		Provider:        header.Provider,
 		SourceKind:      header.SourceKind,
-		Sources:         len(files),
+		Sources:         len(sources),
 		PrivacyReminder: "Source files contain private conversation data. Dry-run does not write the archive.",
 	}
-	for i, path := range files {
-		fileReport, err := inspectImportFile(path, provider)
+	for i, source := range sources {
+		fileReport, err := importDryRunReport{}, source.err
+		if err == nil {
+			fileReport, err = inspectImportFile(source.path, provider)
+		}
 		if err != nil {
 			if shouldSkipImportSourceError(err) {
 				report.SkippedSources++
-				report.Warnings = append(report.Warnings, skippedImportSourceWarning("inspect", i, len(files), err))
-				continue
+				report.Warnings = append(report.Warnings, skippedImportSourceWarning("inspect", i, len(sources), err))
+			} else {
+				report.failures.add(i, len(sources), source.path, err)
 			}
-			return importDryRunReport{}, fmt.Errorf("inspect source %d of %d: %w", i+1, len(files), err)
+			continue
 		}
 		report.Conversations += fileReport.Conversations
 		report.Messages += fileReport.Messages
 		report.Attachments += fileReport.Attachments
 		report.Warnings = append(report.Warnings, fileReport.Warnings...)
 	}
-	report.Warnings = limitReportWarnings(report.Warnings)
+	report.FailedSources = len(report.failures)
+	report.Warnings = limitReportWarnings(append(slices.Clone(report.failures), report.Warnings...))
 	return report, nil
 }
 
@@ -83,25 +113,34 @@ func importDirectory(ctx context.Context, ar *archive.Archive, root, provider st
 	if err != nil {
 		return importDirectoryStats{}, err
 	}
-	files, err := discoverImportSourceFiles(root, provider)
+	sources, err := discoverImportSources(root, provider)
 	if err != nil {
 		return importDirectoryStats{}, err
 	}
 	stats := importDirectoryStats{
 		Provider:        header.Provider,
 		SourceKind:      header.SourceKind,
-		Sources:         len(files),
+		Sources:         len(sources),
 		PrivacyReminder: "Source files still contain private conversation data. Store or delete them intentionally.",
 	}
-	for i, path := range files {
-		fileStats, err := importStream(ctx, ar, path, provider)
+	for i, source := range sources {
+		var fileStats archive.ImportStats
+		err := source.err
+		if err == nil {
+			fileStats, err = importStream(ctx, ar, source.path, provider)
+		}
 		if err != nil {
-			if shouldSkipImportSourceError(err) {
+			var sourceErr *archive.SourceError
+			switch {
+			case shouldSkipImportSourceError(err):
 				stats.SkippedSources++
-				stats.Warnings = append(stats.Warnings, skippedImportSourceWarning("import", i, len(files), err))
-				continue
+				stats.Warnings = append(stats.Warnings, skippedImportSourceWarning("import", i, len(sources), err))
+			case errors.As(err, &sourceErr):
+				stats.failures.add(i, len(sources), source.path, err)
+			default:
+				return importDirectoryStats{}, fmt.Errorf("import source %d of %d: %w", i+1, len(sources), err)
 			}
-			return importDirectoryStats{}, fmt.Errorf("import source %d of %d: %w", i+1, len(files), err)
+			continue
 		}
 		stats.Conversations += fileStats.Conversations
 		stats.Messages += fileStats.Messages
@@ -113,7 +152,8 @@ func importDirectory(ctx context.Context, ar *archive.Archive, root, provider st
 			stats.ImportedSources++
 		}
 	}
-	stats.Warnings = limitReportWarnings(stats.Warnings)
+	stats.FailedSources = len(stats.failures)
+	stats.Warnings = limitReportWarnings(append(slices.Clone(stats.failures), stats.Warnings...))
 	return stats, nil
 }
 
@@ -125,37 +165,38 @@ func skippedImportSourceWarning(action string, index, total int, err error) stri
 	return fmt.Sprintf("skipped %s source %d of %d: %s", action, index+1, total, err)
 }
 
-func discoverImportSourceFiles(root, provider string) ([]string, error) {
+func discoverImportSources(root, provider string) ([]importSource, error) {
 	if !supportsDirectoryImport(provider) {
 		return nil, fmt.Errorf("directory import requires provider openclaw, codex, gemini, claude-code, cursor, or hermes")
 	}
 	if provider == "hermes" {
 		stateDB := filepath.Join(root, "state.db")
 		if info, err := os.Stat(stateDB); err == nil && !info.IsDir() {
-			return []string{stateDB}, nil
+			return []importSource{{path: stateDB}}, nil
 		}
 	}
-	var files []string
+	var sources []importSource
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
-			return err
+			sources = append(sources, importSource{path: path, err: &archive.SourceError{Err: err}})
+			return nil
 		}
 		if entry.IsDir() {
 			return nil
 		}
 		if matchesImportSourceFile(path, provider) {
-			files = append(files, path)
+			sources = append(sources, importSource{path: path})
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	sort.Strings(files)
-	if len(files) == 0 {
+	slices.SortFunc(sources, func(a, b importSource) int { return strings.Compare(a.path, b.path) })
+	if len(sources) == 0 {
 		return nil, fmt.Errorf("no %s source files found in directory", provider)
 	}
-	return files, nil
+	return sources, nil
 }
 
 func supportsDirectoryImport(provider string) bool {

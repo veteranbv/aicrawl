@@ -119,7 +119,7 @@ func (a *Archive) ImportStreamWithSync(ctx context.Context, sourcePath, provider
 	}
 	sourceHash, err := fileSHA256(sourcePath)
 	if err != nil {
-		return ImportStats{}, err
+		return ImportStats{}, &SourceError{Err: err}
 	}
 	importID := deterministicID("import", sourceKind, provider, sourceHash)
 	startedAt := timefmt.FormatUTC(time.Now())
@@ -162,18 +162,22 @@ func (a *Archive) ImportStreamWithSync(ctx context.Context, sourcePath, provider
 			if _, err := tx.ExecContext(ctx, `delete from import_warnings where import_id = ?`, importID); err != nil {
 				return err
 			}
+			var archiveErr error
 			emit := func(conversation Conversation, warnings []string) error {
 				stats.Conversations++
 				stats.Messages += len(conversation.Messages)
 				stats.Attachments += len(conversation.Attachments)
 				stats.Warnings = append(stats.Warnings, warnings...)
-				if err := upsertConversation(ctx, tx, sourceKind, importID, startedAt, conversation); err != nil {
-					return err
+				err := upsertConversation(ctx, tx, sourceKind, importID, startedAt, conversation)
+				if archiveFailed(err) {
+					archiveErr = err
 				}
-				return nil
-			}
-			if err := parse(emit); err != nil {
 				return err
+			}
+			if err := parse(emit); archiveErr != nil {
+				return archiveErr
+			} else if err != nil {
+				return &SourceError{Err: err}
 			}
 			stats.Warnings = limitImportWarnings(stats.Warnings)
 			completedAt := timefmt.FormatUTC(time.Now())
