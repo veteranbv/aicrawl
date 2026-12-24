@@ -44,7 +44,7 @@ func parseReader(r io.Reader, fallbackID string) (archive.Conversation, []string
 	var createdAt string
 	var rawConversation json.RawMessage
 	var messages []archive.Message
-	warnings := []string{}
+	var damage localtext.Damage
 	started := false
 	for ordinal := 0; ; ordinal++ {
 		line, err := reader.ReadBytes('\n')
@@ -63,7 +63,8 @@ func parseReader(r io.Reader, fallbackID string) (archive.Conversation, []string
 		}
 		var object map[string]json.RawMessage
 		if err := json.Unmarshal(line, &object); err != nil {
-			return archive.Conversation{}, nil, fmt.Errorf("parse Claude Code JSONL line %d: %w", ordinal+1, err)
+			damage.Add(fmt.Errorf("parse Claude Code JSONL line %d: %w", ordinal+1, err))
+			continue
 		}
 		sessionID := localtext.StringField(object, "sessionId")
 		if sessionID != "" && (rawID == "" || rawID == strings.TrimSuffix(fallbackID, filepath.Ext(fallbackID))) {
@@ -91,6 +92,9 @@ func parseReader(r io.Reader, fallbackID string) (archive.Conversation, []string
 		}
 		messages = append(messages, message)
 	}
+	if len(messages) == 0 && damage.Err() != nil {
+		return archive.Conversation{}, nil, damage.Err()
+	}
 	if len(messages) == 0 {
 		return archive.Conversation{}, nil, fmt.Errorf("Claude Code JSONL contains no importable messages: %w", archive.ErrNoImportable)
 	}
@@ -110,7 +114,7 @@ func parseReader(r io.Reader, fallbackID string) (archive.Conversation, []string
 		UpdatedAt:  messages[len(messages)-1].CreatedAt,
 		RawPayload: rawConversation,
 		Messages:   messages,
-	}, warnings, nil
+	}, damage.Warnings("a Claude Code session"), nil
 }
 
 func isTranscript(object map[string]json.RawMessage) bool {

@@ -465,7 +465,7 @@ func (a *App) importPath(ctx context.Context, globals globalOptions, parsed pars
 		if globals.format == "json" || parsed.bools["json"] {
 			return errors.Join(writeJSON(a.stdout, report), report.failures.err(report.Sources))
 		}
-		if err := writeTextLine(a.stdout, "dry-run: found %d conversations and %d messages from %s source", report.Conversations, report.Messages, report.Provider); err != nil {
+		if err := writeTextLine(a.stdout, "dry-run: found %d conversations and %d messages from %s source%s", report.Conversations, report.Messages, report.Provider, warningCount(report.Warnings)); err != nil {
 			return err
 		}
 		return errors.Join(writeTextLine(a.stdout, "%s", report.PrivacyReminder), report.failures.err(report.Sources))
@@ -490,7 +490,7 @@ func (a *App) importPath(ctx context.Context, globals globalOptions, parsed pars
 		if globals.format == "json" || parsed.bools["json"] {
 			return errors.Join(writeJSON(a.stdout, stats), stats.failures.err(stats.Sources))
 		}
-		if err := writeTextLine(a.stdout, "imported %d conversations and %d messages from %d %s sources", stats.Conversations, stats.Messages, stats.Sources, stats.Provider); err != nil {
+		if err := writeTextLine(a.stdout, "imported %d conversations and %d messages from %d %s sources%s", stats.Conversations, stats.Messages, stats.Sources, stats.Provider, warningCount(stats.Warnings)); err != nil {
 			return err
 		}
 		return errors.Join(writeTextLine(a.stdout, "%s", stats.PrivacyReminder), stats.failures.err(stats.Sources))
@@ -502,7 +502,7 @@ func (a *App) importPath(ctx context.Context, globals globalOptions, parsed pars
 	if globals.format == "json" || parsed.bools["json"] {
 		return writeJSON(a.stdout, stats)
 	}
-	if err := writeTextLine(a.stdout, "imported %d conversations and %d messages from %s source", stats.Conversations, stats.Messages, stats.Provider); err != nil {
+	if err := writeTextLine(a.stdout, "imported %d conversations and %d messages from %s source%s", stats.Conversations, stats.Messages, stats.Provider, warningCount(stats.Warnings)); err != nil {
 		return err
 	}
 	return writeTextLine(a.stdout, "%s", stats.PrivacyReminder)

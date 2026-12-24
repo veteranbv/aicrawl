@@ -109,6 +109,8 @@ When `<path>` is a directory, `--provider` must be one of `openclaw`, `codex`, `
 
 A source that cannot be read or parsed does not stop a directory import. The other sources are imported, `failed_sources` counts the failures, and the command exits with status 1 after the report. A folder that cannot be read counts as one failed source. The reason is reported as `source 2 of 5: ...`, where the number is the position in path order, because names are never logged. Nothing from a failed source is stored, and the next run tries it again. A problem with the archive itself, such as a full disk, stops the import at once.
 
+A damaged line in a JSONL transcript costs only that line. A crash in the middle of a write leaves one, and so does an import while the last line is being written. The other messages are imported, with a warning. The next import adds the line if it is complete by then. If the first line of a Codex, OpenClaw, or Hermes session is damaged, or a file has nothing but damaged lines, the source counts as failed.
+
 With `--dry-run`, import parses the source and reports candidate counts without opening, creating, or writing the archive. JSON output includes provider, source kind, conversation count, message count, attachment count, skipped and failed source counts for directory imports, and parser warnings capped at 100 entries plus a truncation summary. It does not include message bodies or full source paths.
 
 ## `reconcile`

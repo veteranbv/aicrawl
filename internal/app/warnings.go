@@ -12,3 +12,11 @@ func limitReportWarnings(warnings []string) []string {
 	out = append(out, fmt.Sprintf("truncated %d additional warnings", len(warnings)-maxReportWarnings))
 	return out
 }
+
+// warningCount ends the summary of an import, because only the JSON report has the warnings.
+func warningCount(warnings []string) string {
+	if len(warnings) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" with %d warnings, see --json", len(warnings))
+}

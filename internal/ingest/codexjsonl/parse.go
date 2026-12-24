@@ -46,7 +46,7 @@ func parseReader(r io.Reader, fallbackID string) (archive.Conversation, []string
 	identified := false
 	lastID := ""
 	var messages []archive.Message
-	warnings := []string{}
+	var damage localtext.Damage
 	for ordinal := 0; ; ordinal++ {
 		line, err := reader.ReadBytes('\n')
 		if err != nil && len(line) == 0 {
@@ -64,7 +64,12 @@ func parseReader(r io.Reader, fallbackID string) (archive.Conversation, []string
 		}
 		var object map[string]json.RawMessage
 		if err := json.Unmarshal(line, &object); err != nil {
-			return archive.Conversation{}, nil, fmt.Errorf("parse Codex JSONL line %d: %w", ordinal+1, err)
+			damage.Add(fmt.Errorf("parse Codex JSONL line %d: %w", ordinal+1, err))
+			if !identified {
+				// The next session_meta can be the one of the session that this one was forked from.
+				return archive.Conversation{}, nil, damage.Err()
+			}
+			continue
 		}
 		eventType := localtext.StringField(object, "type")
 		if eventType == "session_meta" {
@@ -97,6 +102,9 @@ func parseReader(r io.Reader, fallbackID string) (archive.Conversation, []string
 		}
 		messages = append(messages, message)
 	}
+	if len(messages) == 0 && damage.Err() != nil {
+		return archive.Conversation{}, nil, damage.Err()
+	}
 	if len(messages) == 0 {
 		return archive.Conversation{}, nil, fmt.Errorf("Codex JSONL contains no importable response messages: %w", archive.ErrNoImportable)
 	}
@@ -124,7 +132,7 @@ func parseReader(r io.Reader, fallbackID string) (archive.Conversation, []string
 		RawPayload: rawConversation,
 		Messages:   messages,
 		Misfiled:   misfiled,
-	}, warnings, nil
+	}, damage.Warnings("a Codex session"), nil
 }
 
 func parseResponseItem(object map[string]json.RawMessage, sessionID string, ordinal int, raw json.RawMessage) (archive.Message, bool) {
