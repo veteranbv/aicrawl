@@ -28,7 +28,7 @@ func (a *Archive) ImportParsed(ctx context.Context, sourcePath string, parsed Pa
 	if parsed.Provider == "" || parsed.SourceKind == "" {
 		return ImportStats{}, fmt.Errorf("parsed source is missing provider or source kind")
 	}
-	sourceHash, err := fileSHA256(sourcePath)
+	sourceHash, err := sourceSHA256(sourcePath)
 	if err != nil {
 		return ImportStats{}, err
 	}
@@ -117,7 +117,7 @@ func (a *Archive) ImportStreamWithSync(ctx context.Context, sourcePath, provider
 	if parse == nil {
 		return ImportStats{}, fmt.Errorf("stream parser is required")
 	}
-	sourceHash, err := fileSHA256(sourcePath)
+	sourceHash, err := sourceSHA256(sourcePath)
 	if err != nil {
 		return ImportStats{}, &SourceError{Err: err}
 	}
@@ -660,7 +660,9 @@ func upsertAttachment(ctx context.Context, tx *sql.Tx, importID, now, conversati
 	return nil
 }
 
-func fileSHA256(path string) (string, error) {
+// sourceSHA256 hashes a source file. New rows of a SQLite source can stay in its write-ahead log for
+// a long time, so that file counts too.
+func sourceSHA256(path string) (string, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return "", fmt.Errorf("open source for hashing: %w", err)
@@ -669,6 +671,17 @@ func fileSHA256(path string) (string, error) {
 	hasher := sha256.New()
 	if _, err := io.Copy(hasher, file); err != nil {
 		return "", fmt.Errorf("hash source file: %w", err)
+	}
+	wal, err := os.Open(path + "-wal")
+	if errors.Is(err, os.ErrNotExist) {
+		return hex.EncodeToString(hasher.Sum(nil)), nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("open source write-ahead log for hashing: %w", err)
+	}
+	defer wal.Close()
+	if _, err := io.Copy(hasher, wal); err != nil {
+		return "", fmt.Errorf("hash source write-ahead log: %w", err)
 	}
 	return hex.EncodeToString(hasher.Sum(nil)), nil
 }

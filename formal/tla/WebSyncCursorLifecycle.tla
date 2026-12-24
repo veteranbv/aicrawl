@@ -8,6 +8,7 @@
 \* monotonicity, runs that stop at their limit, private temp-file cleanup, and
 \* single-transaction SQLite archive commits across consecutive sync cycles.
 \* WebSyncBackfillLifecycle follows the individual conversations.
+\* How a source is hashed, and so when an import is skipped, is not modeled.
 EXTENDS Naturals
 
 CONSTANTS
