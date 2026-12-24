@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -1850,41 +1851,58 @@ func TestSyncWebAppCacheRunDoesNotHideOtherConversations(t *testing.T) {
 	}
 }
 
-func TestSyncWebRemovesTheFetchedBatchFile(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
-	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
-	t.Setenv("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
-	server := newFakeChatGPTCDPServer(t)
-	defer server.Close()
-	cli := New()
-	cli.stdout = &bytes.Buffer{}
-	if err := cli.Run(context.Background(), []string{"sync", "web", "--provider", "chatgpt", "--cdp-url", server.URL, "--json"}); err != nil {
-		t.Fatalf("sync web: %v", err)
+func TestSyncWebKeepsFetchedChatsOnlyInTheArchive(t *testing.T) {
+	useTemporaryHome(t)
+	home := os.Getenv("HOME")
+	liveSync := filepath.Join(home, ".cache", "aicrawl", "live-sync")
+	sync := func() archive.ImportStats {
+		t.Helper()
+		server := newFakeChatGPTCDPServer(t)
+		defer server.Close()
+		var stdout bytes.Buffer
+		cli := New()
+		cli.stdout = &stdout
+		if err := cli.Run(context.Background(), []string{"sync", "web", "--provider", "chatgpt", "--cdp-url", server.URL, "--json"}); err != nil {
+			t.Fatalf("sync web: %v", err)
+		}
+		var stats archive.ImportStats
+		if err := json.Unmarshal(stdout.Bytes(), &stats); err != nil {
+			t.Fatalf("decode report: %v", err)
+		}
+		return stats
 	}
-	// The directory shows that the sync did write a batch file.
-	entries, err := os.ReadDir(filepath.Join(home, ".cache", "aicrawl", "live-sync"))
-	if err != nil {
-		t.Fatalf("read live sync cache dir: %v", err)
-	}
-	if len(entries) != 0 {
-		t.Fatalf("%d batch files with chat text left behind", len(entries))
-	}
-}
 
-func TestLiveSyncBatchFileIsPrivate(t *testing.T) {
-	path, cleanup, err := writeLiveSyncTemp(runtime{CacheDir: t.TempDir()}, "chatgpt", []byte("[]"))
-	if err != nil {
-		t.Fatalf("write batch file: %v", err)
+	if stats := sync(); stats.Conversations != 1 {
+		t.Fatalf("report = %+v, want one conversation", stats)
 	}
-	defer cleanup()
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatalf("stat batch file: %v", err)
+	if _, err := os.Stat(liveSync); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("live-sync folder: %v, want no folder", err)
 	}
-	if got := info.Mode().Perm(); got != 0o600 {
-		t.Fatalf("batch file mode = %o, want 600", got)
+
+	// Files that earlier versions left behind, and one that is not ours.
+	writeSource(t, filepath.Join(liveSync, "chatgpt-123.json"), "[]")
+	writeSource(t, filepath.Join(liveSync, "claude-456.json"), "[]")
+	writeSource(t, filepath.Join(liveSync, "notes.json"), "[]")
+	if stats := sync(); len(stats.Warnings) != 0 {
+		t.Fatalf("warnings = %q, want none", stats.Warnings)
+	}
+	entries, err := os.ReadDir(liveSync)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "notes.json" {
+		t.Fatalf("live-sync folder has %v, %v, want only the file that is not ours", entries, err)
+	}
+
+	if err := os.Remove(filepath.Join(liveSync, "notes.json")); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	sync()
+	if _, err := os.Stat(liveSync); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("live-sync folder: %v, want no folder", err)
+	}
+
+	writeSource(t, filepath.Join(liveSync, "chatgpt-789.json"), "[]")
+	makeUnreadable(t, liveSync, 0o700)
+	if stats := sync(); len(stats.Warnings) != 1 || !strings.Contains(stats.Warnings[0], "live-sync") {
+		t.Fatalf("warnings = %q, want one about the files that are still there", stats.Warnings)
 	}
 }
 

@@ -48,7 +48,7 @@ Keep provider formats and the archive schema in this repo. Export and transcript
 | Browser launch fails fast on early exit without killing a reaped process, and CDP rejects foreign opened targets and userinfo-bearing URLs | `TestLaunchProfileFailsFastWhenBrowserExitsEarly`, `TestOpenRejectsOpenedTargetOutsideAllowedOrigins`, `TestSessionFetchRejectsUserinfoInURL`, `formal/tla/BrowserLaunchCDPLifecycle.tla` |
 | A browser that never opens its debugging port is stopped | `TestLaunchProfileStopsABrowserThatNeverOpensItsPort` |
 | Live web sync attaches only to a page of the provider | `TestResolveWebSocketURLSkipsPagesOfOtherSites` |
-| The fetched batch file is private and removed after the import | `TestLiveSyncBatchFileIsPrivate`, `TestSyncWebRemovesTheFetchedBatchFile` |
+| Live sync never writes fetched chats to a file outside the archive, and deletes the files that earlier versions left | `TestSyncWebKeepsFetchedChatsOnlyInTheArchive` |
 | A sync with nothing new still records inaccessible conversations | `TestRecordWebSyncNoChangesKeepsInaccessibleStatuses` |
 | A Gemini session log is replayed the way Gemini CLI does it, but a message that Gemini removed stays in the archive, and only what the user went back past leaves the current path | `TestStreamFileParsesGeminiSessionLog`, `TestSessionLogRecords`, `TestSessionLogKeepsWhatADamagedFileStillHas` |
 | Gemini sessions are found by content at any size, thoughts are never archived as text, and a session file that cannot be decoded is reported | `TestIsSessionFile`, `TestGeminiTextLeavesOutThoughtsAndMarksGeneratedContext`, `TestDirectoryImportReadsGeminiSessions` |

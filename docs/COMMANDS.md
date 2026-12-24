@@ -140,7 +140,7 @@ aicrawl sync web --provider chatgpt --cdp-url http://127.0.0.1:9222 --capture ./
 
 With `--source`, the command imports captured provider conversation detail payloads into the local archive using source kinds `chatgpt_web` or `claude_web`. Imports are idempotent by source kind, provider, and source hash.
 
-With `--cdp-url` and no `--source`, non-dry-run mode attaches to an already running browser's Chrome DevTools endpoint, finds or opens a provider page target, and runs same-origin `fetch()` calls from that page context. Authentication stays inside the browser profile. The fetched detail batch is written to a private temporary cache file, imported through the normal archive path, then removed. When the provider list payloads expose update timestamps, live sync records a `provider_updated_at` cursor and later runs skip older list candidates. A no-change live sync updates `last_checked_at` and exits successfully without fetching detail payloads or writing archive rows.
+With `--cdp-url` and no `--source`, non-dry-run mode attaches to an already running browser's Chrome DevTools endpoint, finds or opens a provider page target, and runs same-origin `fetch()` calls from that page context. Authentication stays inside the browser profile. The fetched detail batch is imported from memory and never written to a file outside the archive. Live sync also deletes batch files that earlier versions left in the `live-sync` cache folder. When the provider list payloads expose update timestamps, live sync records a `provider_updated_at` cursor and later runs skip older list candidates. A no-change live sync updates `last_checked_at` and exits successfully without fetching detail payloads or writing archive rows.
 
 With `--chatgpt-app-cache <dir>`, ChatGPT live sync discovers conversation IDs from native ChatGPT macOS app cache files named `conversations-v3-*/*.data` and fetches those exact details through the attached or launched authenticated ChatGPT web page. This is useful when the native app has local conversation IDs that may not fit inside a small recent-list window. The scanner reads filenames and modification times only; it does not read, decode, print, or import opaque `.data` cache bodies. It leaves the `provider_updated_at` cursor alone, because the cache does not show which other conversations changed. This option is ChatGPT-only and cannot be combined with `--source`.
 
@@ -161,7 +161,7 @@ With `--dry-run`, the command does not write the archive. It reports:
 
 Without `--source`, non-dry-run `sync web` uses `--cdp-url` when provided; otherwise it launches the dedicated provider profile and discovers the local CDP endpoint from Chrome's `DevToolsActivePort` file. It does not read browser cookies, tokens, headers, or session storage.
 
-Dry-run with `--cdp-url` still attaches to the provider browser page, but it only fetches the list endpoints needed to count candidates. It does not open a provider tab, fetch conversation details, write temporary payload files, or create/write the archive. If an archive already exists, dry-run may open it read-only to report freshness.
+Dry-run with `--cdp-url` still attaches to the provider browser page, but it only fetches the list endpoints needed to count candidates. It does not open a provider tab, fetch conversation details, or create/write the archive. If an archive already exists, dry-run may open it read-only to report freshness.
 
 ## `schedule launchd`
 

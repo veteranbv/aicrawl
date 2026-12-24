@@ -2,6 +2,7 @@ package claudeweb
 
 import (
 	"fmt"
+	"io"
 
 	"github.com/openclaw/aicrawl/internal/archive"
 	"github.com/openclaw/aicrawl/internal/ingest/claudeexport"
@@ -21,4 +22,10 @@ func StreamFile(path string, emit archive.ConversationEmitter) (archive.ParsedSo
 		return archive.ParsedSource{}, fmt.Errorf("unexpected Claude web source identity")
 	}
 	return parsed, nil
+}
+
+// Stream reads the payload of a live fetch.
+func Stream(r io.Reader, emit archive.ConversationEmitter) error {
+	_, err := claudeexport.StreamWeb(r, emit)
+	return err
 }
