@@ -33,6 +33,8 @@ Keep provider formats and the archive schema in this repo. Export and transcript
 | Re-importing one file does not duplicate rows, and search treats `AND`, `OR`, `NOT`, `NEAR`, and `*` as words | `TestImportIdempotentAndReservedSearch` |
 | A directory import goes on past a source it cannot read or parse, reports it without its name, and exits with an error. It stops when the archive fails | `TestDirectoryImportContinuesPastABadSource`, `TestDirectoryImportReportsAnUnreadableFolderAsText`, `TestDirectoryImportAlwaysReportsFailures`, `TestDirectoryImportStopsWhenTheArchiveFails`, `TestImportStreamTellsSourceFromArchiveErrors` |
 | A newer SQLite `user_version` refuses to open | `TestMigrationUserVersionAndNewerFailFast` |
+| A command waits while another one writes, and commands that start together can create or upgrade the archive | `TestImportWaitsForAnotherImport`, `TestOpenWaitsLongEnoughForALargeImport`, `TestOpenNewArchiveFromSeveralCommands`, `TestMigrateWhenAnotherCommandUpgradesFirst` |
+| The archive and its WAL files are readable by the owner only | `TestOpenKeepsTheArchivePrivate` |
 | `aicrawl sql` rejects writes | `TestValidateReadOnlySQL` |
 | ZIP import rejects `..` and absolute paths | `TestReadJSONSourceRejectsZipTraversal`, `TestReadJSONSourceRejectsAbsoluteZipPaths` |
 | Creating a runtime directory does not chmod an existing parent | `TestEnsurePrivateDirDoesNotChmodExistingParent` |

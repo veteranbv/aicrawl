@@ -199,6 +199,8 @@ With `--local-defaults`, the command checks standard local roots and writes impo
 - `~/Library/Application Support/Cursor` as `cursor`
 - `~/.hermes` as `hermes`
 
+These jobs start at the same time and share one archive. Each waits for its turn to write, so a run can take longer while another job imports a large file.
+
 JSON output includes generated `results` and skipped missing or unavailable roots. `--local-defaults` cannot be combined with per-provider, `--import-path`, web-sync, `--out`, or `--label` options.
 
 Then load the plist when ready:
