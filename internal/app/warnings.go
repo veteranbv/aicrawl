@@ -1,6 +1,9 @@
 package app
 
-import "fmt"
+import (
+	"fmt"
+	"io"
+)
 
 const maxReportWarnings = 100
 
@@ -19,4 +22,14 @@ func warningCount(warnings []string) string {
 		return ""
 	}
 	return fmt.Sprintf(" with %d warnings, see --json", len(warnings))
+}
+
+// writeWarnings prints each warning of a sync, for example that it stopped at its limit.
+func writeWarnings(w io.Writer, warnings []string) error {
+	for _, warning := range warnings {
+		if err := writeTextLine(w, "warning: %s", warning); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -7,7 +7,7 @@
 \* Models dedicated browser profile launch/reuse, early-exit vs timeout reaping,
 \* first-run login_required boundary, CDP target origin allowlist enforcement,
 \* page-context fetch origin checks, and WebSocket close on terminal exit. What a
-\* command prints is not modeled.
+\* command prints, warnings included, is not modeled.
 EXTENDS Naturals
 
 VARIABLES

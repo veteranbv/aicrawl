@@ -818,7 +818,7 @@ func (a *App) syncWeb(ctx context.Context, globals globalOptions, args []string)
 		if err := writeTextLine(a.stdout, "synced %d conversations and %d messages from %s web payloads", stats.Conversations, stats.Messages, stats.Provider); err != nil {
 			return err
 		}
-		return writeTextLine(a.stdout, "%s", stats.PrivacyReminder)
+		return errors.Join(writeWarnings(a.stdout, stats.Warnings), writeTextLine(a.stdout, "%s", stats.PrivacyReminder))
 	}
 	if sourceStats == nil && session.CDPURL != "" {
 		stats, err := inspectWebLive(ctx, provider, session, maxConversations)
