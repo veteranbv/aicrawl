@@ -202,7 +202,7 @@ EnterNoChanges == \* internal/sync/chatgptweb/live.go:255
 \* Atomic single-transaction commit of conversations, monotonic provider_updated_at
 \* cursor, and inaccessible statuses.
 \* A run that stopped at its limit stores where to resume and keeps the cursor.
-CommitLiveSyncAtomic == \* internal/archive/write.go:129
+CommitLiveSyncAtomic == \* internal/archive/write.go:130
     /\ phase = "fetched_batch"
     /\ LET nextKind ==
                IF capped \/ maxObservedAt > 0 THEN "provider_updated_at"
@@ -223,7 +223,7 @@ CommitLiveSyncAtomic == \* internal/archive/write.go:129
 
 \* Handled transaction rollback (parse error, invalid status, or SQLite error):
 \* database stays completely unchanged.
-RollbackLiveSyncAtomic == \* internal/archive/write.go:136
+RollbackLiveSyncAtomic == \* internal/archive/write.go:137
     /\ phase = "fetched_batch"
     /\ phase' = "aborted"
     /\ UNCHANGED <<offset, nextExpectedOffset, fetched, skippedInacc, capped, maxObservedAt,
@@ -231,7 +231,7 @@ RollbackLiveSyncAtomic == \* internal/archive/write.go:136
                    highWatermark, dbSyncEpoch, dbStatusEpoch, runsLeft>>
 
 \* Atomic single-transaction commit of no-change check (inaccessible statuses + monotonic cursor).
-CommitNoChangesAtomic == \* internal/archive/write.go:237
+CommitNoChangesAtomic == \* internal/archive/write.go:238
     /\ phase = "no_changes"
     /\ LET nextKind ==
                IF maxObservedAt > 0 THEN "provider_updated_at"
@@ -250,7 +250,7 @@ CommitNoChangesAtomic == \* internal/archive/write.go:237
                    maxProcessedTs, cursorAfter, runsLeft>>
 
 \* Captured --source import preserves an existing provider_updated_at cursor rather than clobbering it.
-CommitCapturedSourceAtomic == \* internal/archive/write.go:358
+CommitCapturedSourceAtomic == \* internal/archive/write.go:359
     /\ phase = "source_import"
     /\ dbCursorKind' = IF dbCursorKind = "provider_updated_at" THEN "provider_updated_at" ELSE "source_hash"
     /\ dbCursorAt' = IF dbCursorKind = "provider_updated_at" THEN dbCursorAt ELSE 0
