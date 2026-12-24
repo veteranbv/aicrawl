@@ -54,6 +54,45 @@ func TestStreamFileParsesCursorStore(t *testing.T) {
 	}
 }
 
+func TestCursorCreationTimeIsTextOrMilliseconds(t *testing.T) {
+	const day = "2026-06-07T10:00:00.000000000Z"
+	for createdAt, want := range map[string]struct {
+		date     string
+		warnings int
+	}{
+		`"2026-06-07T10:00:00Z"`: {day, 0},
+		`1780826400000`:          {day, 0},
+		`null`:                   {"", 0},
+		`""`:                     {"", 0},
+		`1780826400`:             {"", 1}, // seconds
+		`9000000000000000`:       {"", 1},
+		`"June 7"`:               {"", 1},
+		`{"at":1780826400000}`:   {"", 1},
+	} {
+		t.Run(createdAt, func(t *testing.T) {
+			fixture := filepath.Join(t.TempDir(), "folder", "store.db")
+			writeFixtureStoreWithMeta(t, fixture, `{"agentId":"agent-1","name":"Plan the garden","createdAt":`+createdAt+`}`, []fixtureBlob{
+				{id: "user-1", data: []byte(`{"role":"user","content":"synthetic question","id":"user-1"}`)},
+			})
+			_, err := StreamFile(fixture, func(conversation archive.Conversation, warnings []string) error {
+				if conversation.ID != "cursor:agent-1" || conversation.Title != "Plan the garden" {
+					t.Errorf("identity = %s, %q; want the one in the store", conversation.ID, conversation.Title)
+				}
+				if conversation.CreatedAt != want.date {
+					t.Errorf("CreatedAt = %q, want %q", conversation.CreatedAt, want.date)
+				}
+				if len(warnings) != want.warnings {
+					t.Errorf("warnings = %q, want %d", warnings, want.warnings)
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatalf("StreamFile: %v", err)
+			}
+		})
+	}
+}
+
 func TestStreamFileParsesCursorStateStore(t *testing.T) {
 	fixture := filepath.Join(t.TempDir(), "workspace-hash", "state.vscdb")
 	writeFixtureStateStore(t, fixture, []fixtureBlob{
@@ -100,6 +139,11 @@ type fixtureBlob struct {
 
 func writeFixtureStore(t *testing.T, path string, rows []fixtureBlob) {
 	t.Helper()
+	writeFixtureStoreWithMeta(t, path, `{"agentId":"cursor-fixture-session","createdAt":"2026-06-07T10:00:00Z","name":"Cursor fixture chat"}`, rows)
+}
+
+func writeFixtureStoreWithMeta(t *testing.T, path, meta string, rows []fixtureBlob) {
+	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatalf("create fixture dir: %v", err)
 	}
@@ -111,7 +155,6 @@ func writeFixtureStore(t *testing.T, path string, rows []fixtureBlob) {
 	if _, err := db.Exec(`create table blobs (id text primary key, data blob); create table meta (key text primary key, value text);`); err != nil {
 		t.Fatalf("create fixture schema: %v", err)
 	}
-	meta := `{"agentId":"cursor-fixture-session","createdAt":"2026-06-07T10:00:00Z","name":"Cursor fixture chat"}`
 	if _, err := db.Exec(`insert into meta(key, value) values('0', ?)`, hex.EncodeToString([]byte(meta))); err != nil {
 		t.Fatalf("insert fixture meta: %v", err)
 	}

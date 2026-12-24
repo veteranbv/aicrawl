@@ -8,9 +8,11 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/openclaw/aicrawl/internal/archive"
 	"github.com/openclaw/aicrawl/internal/ingest/localtext"
+	"github.com/openclaw/aicrawl/internal/timefmt"
 	_ "modernc.org/sqlite"
 )
 
@@ -30,6 +32,8 @@ type cursorMeta struct {
 	Name      string `json:"name"`
 	CreatedAt string `json:"createdAt"`
 	StoreKind string `json:"storeKind,omitempty"`
+
+	created string // CreatedAt as a sortable time, or empty
 }
 
 func StreamFile(path string, emit archive.ConversationEmitter) (archive.ParsedSource, error) {
@@ -88,6 +92,9 @@ func parseStore(path string) (archive.Conversation, []string, error) {
 		title = "Cursor chat " + localtext.RedactID(rawID)
 	}
 	warnings := []string{}
+	if meta.CreatedAt != "" && meta.created == "" {
+		warnings = append(warnings, "the creation time of a Cursor chat could not be read")
+	}
 	var messages []archive.Message
 	for _, row := range rows {
 		message, ok := parseBlobMessage(row, rawID, len(messages))
@@ -108,7 +115,7 @@ func parseStore(path string) (archive.Conversation, []string, error) {
 		Provider:   Provider,
 		RawID:      rawID,
 		Title:      title,
-		CreatedAt:  localtext.TimeField(map[string]json.RawMessage{"createdAt": json.RawMessage(strconvQuote(meta.CreatedAt))}, "createdAt"),
+		CreatedAt:  meta.created,
 		UpdatedAt:  messages[len(messages)-1].CreatedAt,
 		RawPayload: marshalMeta(meta),
 		Messages:   messages,
@@ -163,11 +170,37 @@ func readLegacyMeta(db *sql.DB) (cursorMeta, error) {
 	if err != nil {
 		return cursorMeta{}, err
 	}
-	var meta cursorMeta
-	if err := json.Unmarshal(decoded, &meta); err != nil {
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(decoded, &object); err != nil {
 		return cursorMeta{}, err
 	}
-	return meta, nil
+	createdAt := localtext.StringField(object, "createdAt")
+	if raw := string(object["createdAt"]); createdAt == "" && raw != "null" && raw != `""` {
+		createdAt = raw
+	}
+	return cursorMeta{
+		AgentID:   localtext.StringField(object, "agentId"),
+		Name:      localtext.StringField(object, "name"),
+		CreatedAt: createdAt,
+		created:   createdTime(object),
+	}, nil
+}
+
+// createdTime reads createdAt, which is text in some stores and Unix milliseconds in others.
+func createdTime(object map[string]json.RawMessage) string {
+	if text := localtext.TimeField(object, "createdAt"); text != "" {
+		return text
+	}
+	var milliseconds int64
+	if err := json.Unmarshal(object["createdAt"], &milliseconds); err != nil {
+		return ""
+	}
+	created := time.UnixMilli(milliseconds).UTC()
+	// Seconds would land in 1970. No date is better than a wrong one.
+	if created.Year() < 2000 || created.Year() > 9999 {
+		return ""
+	}
+	return timefmt.FormatUTC(created)
 }
 
 func stateMeta(path string) cursorMeta {
@@ -330,12 +363,4 @@ func marshalMeta(meta cursorMeta) []byte {
 		return []byte(`{}`)
 	}
 	return data
-}
-
-func strconvQuote(value string) string {
-	data, err := json.Marshal(value)
-	if err != nil {
-		return `""`
-	}
-	return string(data)
 }

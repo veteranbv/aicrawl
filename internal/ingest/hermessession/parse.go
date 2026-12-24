@@ -333,7 +333,8 @@ func parseJSONData(data []byte, fallbackID string) (archive.Conversation, []stri
 	if skippedNoText > 0 {
 		warnings = append(warnings, fmt.Sprintf("skipped %d Hermes JSON messages without visible text", skippedNoText))
 	}
-	updatedAt := localtext.TimeField(object, "last_updated")
+	warnings = append(warnings, timeWarnings(object, messages)...)
+	updatedAt := timeField(object, "last_updated")
 	if updatedAt == "" {
 		updatedAt = messages[len(messages)-1].CreatedAt
 	}
@@ -342,7 +343,7 @@ func parseJSONData(data []byte, fallbackID string) (archive.Conversation, []stri
 		Provider:   Provider,
 		RawID:      rawID,
 		Title:      hermesTitle("", platform, rawID),
-		CreatedAt:  localtext.TimeField(object, "session_start"),
+		CreatedAt:  timeField(object, "session_start"),
 		UpdatedAt:  updatedAt,
 		RawPayload: data,
 		Messages:   messages,
@@ -372,7 +373,7 @@ func parseJSONMessage(raw json.RawMessage, sessionID string, ordinal int) (archi
 		RawID:         rawID,
 		Role:          normalizeRole(role),
 		Sender:        senderName(role, object),
-		CreatedAt:     localtext.TimeField(object, "timestamp"),
+		CreatedAt:     timeField(object, "timestamp"),
 		Ordinal:       ordinal,
 		IsCurrentPath: true,
 		IsPathKnown:   false,
@@ -446,6 +447,7 @@ func parseJSONLReader(r io.Reader, fallbackID string) (archive.Conversation, []s
 	if skippedNoText > 0 {
 		warnings = append(warnings, fmt.Sprintf("skipped %d Hermes JSONL messages without visible text", skippedNoText))
 	}
+	warnings = append(warnings, timeWarnings(nil, messages)...)
 	return archive.Conversation{
 		ID:         conversationID,
 		Provider:   Provider,
@@ -480,7 +482,7 @@ func parseJSONLMessage(object map[string]json.RawMessage, sessionID string, line
 		RawID:         rawID,
 		Role:          normalizeRole(role),
 		Sender:        senderName(role, object),
-		CreatedAt:     localtext.TimeField(object, "timestamp"),
+		CreatedAt:     timeField(object, "timestamp"),
 		IsCurrentPath: true,
 		IsPathKnown:   false,
 		Text:          text,
@@ -533,6 +535,47 @@ func hermesTitle(title, source, rawID string) string {
 		return "Hermes " + strings.TrimSpace(source) + " session " + localtext.RedactID(rawID)
 	}
 	return "Hermes session " + localtext.RedactID(rawID)
+}
+
+// timeField reads a time. Hermes writes some as Unix seconds, and some without a zone, in
+// the local time of the computer it runs on. Those are read as local time here.
+func timeField(object map[string]json.RawMessage, key string) string {
+	if value := localtext.TimeField(object, key); value != "" {
+		return value
+	}
+	const year10000 = 253402300800
+	var seconds float64
+	if err := json.Unmarshal(object[key], &seconds); err == nil && seconds > 0 && seconds < year10000 {
+		return unixFloatTime(sql.NullFloat64{Float64: seconds, Valid: true})
+	}
+	parsed, err := time.ParseInLocation("2006-01-02T15:04:05", localtext.StringField(object, key), time.Local)
+	if err != nil {
+		return ""
+	}
+	return timefmt.FormatUTC(parsed)
+}
+
+// timeWarnings reports times that are present but could not be read.
+func timeWarnings(session map[string]json.RawMessage, messages []archive.Message) []string {
+	unreadable := func(object map[string]json.RawMessage, key string) bool {
+		raw := string(object[key])
+		return raw != "" && raw != "null" && raw != `""` && timeField(object, key) == ""
+	}
+	count := 0
+	for _, key := range []string{"session_start", "last_updated"} {
+		if unreadable(session, key) {
+			count++
+		}
+	}
+	for _, message := range messages {
+		if message.CreatedAt == "" && unreadable(localtext.Object(message.RawPayload), "timestamp") {
+			count++
+		}
+	}
+	if count == 0 {
+		return nil
+	}
+	return []string{fmt.Sprintf("could not read %d Hermes times", count)}
 }
 
 func unixFloatTime(value sql.NullFloat64) string {
