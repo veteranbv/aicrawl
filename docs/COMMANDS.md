@@ -107,7 +107,9 @@ Provider defaults to official Claude/ChatGPT export auto-detection when omitted 
 
 When `<path>` is a directory, `--provider` must be one of `openclaw`, `codex`, `gemini`, `claude-code`, `cursor`, or `hermes`. Directory import recursively discovers provider-shaped sources: OpenClaw/Codex/Claude Code `*.jsonl`, Gemini session-shaped `*.json`, Cursor `store.db` or `state.vscdb`, and Hermes `state.db`, `*.jsonl`, or `session_*.json`. For a Hermes root directory containing `state.db`, directory import uses that store as the canonical source and does not also import sidecar session files beneath it. JSON output is an aggregate report with source counts, imported/already-imported source counts, conversation/message/attachment totals, and parser warnings. It does not include full source paths or message text.
 
-With `--dry-run`, import parses the source and reports candidate counts without opening, creating, or writing the archive. JSON output includes provider, source kind, conversation count, message count, attachment count, skipped source count for directory imports, and parser warnings capped at 100 entries plus a truncation summary. It does not include message bodies or full source paths.
+A source that cannot be read or parsed does not stop a directory import. The other sources are imported, `failed_sources` counts the failures, and the command exits with status 1 after the report. A folder that cannot be read counts as one failed source. The reason is reported as `source 2 of 5: ...`, where the number is the position in path order, because names are never logged. Nothing from a failed source is stored, and the next run tries it again. A problem with the archive itself, such as a full disk, stops the import at once.
+
+With `--dry-run`, import parses the source and reports candidate counts without opening, creating, or writing the archive. JSON output includes provider, source kind, conversation count, message count, attachment count, skipped and failed source counts for directory imports, and parser warnings capped at 100 entries plus a truncation summary. It does not include message bodies or full source paths.
 
 ## `reconcile`
 

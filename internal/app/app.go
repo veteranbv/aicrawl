@@ -458,12 +458,12 @@ func (a *App) importSource(ctx context.Context, globals globalOptions, args []st
 			return err
 		}
 		if globals.format == "json" || parsed.bools["json"] {
-			return writeJSON(a.stdout, report)
+			return errors.Join(writeJSON(a.stdout, report), report.failures.err(report.Sources))
 		}
 		if err := writeTextLine(a.stdout, "dry-run: found %d conversations and %d messages from %s source", report.Conversations, report.Messages, report.Provider); err != nil {
 			return err
 		}
-		return writeTextLine(a.stdout, "%s", report.PrivacyReminder)
+		return errors.Join(writeTextLine(a.stdout, "%s", report.PrivacyReminder), report.failures.err(report.Sources))
 	}
 	if isDir && !supportsDirectoryImport(provider) {
 		return withExitCode(2, fmt.Errorf("directory import requires provider openclaw, codex, gemini, claude-code, cursor, or hermes"))
@@ -483,12 +483,12 @@ func (a *App) importSource(ctx context.Context, globals globalOptions, args []st
 			return err
 		}
 		if globals.format == "json" || parsed.bools["json"] {
-			return writeJSON(a.stdout, stats)
+			return errors.Join(writeJSON(a.stdout, stats), stats.failures.err(stats.Sources))
 		}
 		if err := writeTextLine(a.stdout, "imported %d conversations and %d messages from %d %s sources", stats.Conversations, stats.Messages, stats.Sources, stats.Provider); err != nil {
 			return err
 		}
-		return writeTextLine(a.stdout, "%s", stats.PrivacyReminder)
+		return errors.Join(writeTextLine(a.stdout, "%s", stats.PrivacyReminder), stats.failures.err(stats.Sources))
 	}
 	stats, err := importStream(ctx, ar, sourcePath, provider)
 	if err != nil {
@@ -509,11 +509,14 @@ type importDryRunReport struct {
 	SourceKind      string   `json:"source_kind"`
 	Sources         int      `json:"sources,omitempty"`
 	SkippedSources  int      `json:"skipped_sources,omitempty"`
+	FailedSources   int      `json:"failed_sources,omitempty"`
 	Conversations   int      `json:"conversations"`
 	Messages        int      `json:"messages"`
 	Attachments     int      `json:"attachments"`
 	Warnings        []string `json:"warnings,omitempty"`
 	PrivacyReminder string   `json:"privacy_reminder"`
+
+	failures sourceFailures
 }
 
 func inspectImportSource(path, provider string) (importDryRunReport, error) {
