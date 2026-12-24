@@ -6,7 +6,7 @@ import (
 
 	"github.com/openclaw/aicrawl/internal/ingest/chatgptexport"
 	"github.com/openclaw/aicrawl/internal/ingest/claudecodejsonl"
-	"github.com/openclaw/aicrawl/internal/ingest/claudeexport"
+	"github.com/openclaw/aicrawl/internal/ingest/claudemessage"
 	"github.com/openclaw/aicrawl/internal/ingest/codexjsonl"
 	"github.com/openclaw/aicrawl/internal/ingest/cursorstore"
 	"github.com/openclaw/aicrawl/internal/ingest/geminicli"
@@ -17,7 +17,7 @@ import (
 
 var readers = map[string]func(map[string]json.RawMessage) string{
 	"chatgpt":                chatgptexport.MessageText,
-	"claude":                 claudeexport.MessageText,
+	"claude":                 claudemessage.Text,
 	claudecodejsonl.Provider: claudecodejsonl.MessageText,
 	codexjsonl.Provider:      codexjsonl.MessageText,
 	cursorstore.Provider:     cursorstore.MessageText,

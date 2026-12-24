@@ -1,0 +1,28 @@
+[
+  {
+    "uuid": "blocks", "name": "Blocks", "created_at": "2026-01-02T03:04:05Z", "updated_at": "2026-01-02T03:06:00Z",
+    "chat_messages": [
+      {"uuid": "q1", "sender": "human", "parent_message_uuid": "00000000-0000-4000-8000-000000000000", "created_at": "2026-01-02T03:05:00Z",
+       "text": "claude blocks fixture question", "content": [{"type": "text", "text": "claude blocks fixture question"}],
+       "attachments": [{"file_name": "notes.txt", "extracted_content": "claude blocks fixture attachment"}], "files": []},
+      {"uuid": "a1", "sender": "assistant", "parent_message_uuid": "q1", "created_at": "2026-01-02T03:05:10Z",
+       "text": "claude blocks fixture thinking\n\nclaude blocks fixture start\n```\nThis block is not supported on your current device yet.\n```\n    indented fixture answer",
+       "content": [
+         {"type": "thinking", "thinking": "claude blocks fixture thinking"},
+         {"type": "text", "text": "claude blocks fixture start"},
+         {"type": "tool_use", "name": "bash", "input": {"command": "echo redacted"}},
+         {"type": "tool_result", "name": "bash", "content": [{"type": "text", "text": "claude blocks fixture tool output"}]},
+         {"type": "text", "text": "    indented fixture answer"}
+       ], "attachments": [], "files": []}
+    ]
+  },
+  {
+    "uuid": "edited", "name": "Edited prompt", "created_at": "2026-01-03T03:04:05Z", "updated_at": "2026-01-03T03:06:00Z",
+    "chat_messages": [
+      {"uuid": "q1", "sender": "human", "parent_message_uuid": "00000000-0000-4000-8000-000000000000", "text": "claude edited fixture first prompt", "content": [{"type": "text", "text": "claude edited fixture first prompt"}]},
+      {"uuid": "a1", "sender": "assistant", "parent_message_uuid": "q1", "text": "claude edited fixture first answer", "content": [{"type": "text", "text": "claude edited fixture first answer"}]},
+      {"uuid": "q2", "sender": "human", "parent_message_uuid": "00000000-0000-4000-8000-000000000000", "text": "claude edited fixture second prompt", "content": [{"type": "text", "text": "claude edited fixture second prompt"}]},
+      {"uuid": "a2", "sender": "assistant", "parent_message_uuid": "q2", "text": "claude edited fixture second answer", "content": [{"type": "text", "text": "claude edited fixture second answer"}]}
+    ]
+  }
+]

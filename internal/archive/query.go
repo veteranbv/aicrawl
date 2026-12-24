@@ -41,7 +41,8 @@ func (a *Archive) Counts(ctx context.Context) (Counts, error) {
 
 func (a *Archive) LastImportAt(ctx context.Context) (string, error) {
 	var value sql.NullString
-	err := a.DB().QueryRowContext(ctx, `select max(completed_at) from imports`).Scan(&value)
+	// A schema upgrade clears completed_at to have a file read again.
+	err := a.DB().QueryRowContext(ctx, `select max(coalesce(completed_at, started_at)) from imports`).Scan(&value)
 	if err != nil {
 		return "", err
 	}

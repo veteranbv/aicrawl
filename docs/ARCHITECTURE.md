@@ -58,7 +58,7 @@ flowchart LR
   Detect --> Parser["internal/ingest provider parser"]
   Parser --> Canonical["Canonical conversations, messages, edges, attachments"]
   Canonical --> Archive["internal/archive import transaction"]
-  Archive --> SQLite["SQLite schema v4"]
+  Archive --> SQLite["SQLite schema v5"]
   SQLite --> FTS["messages_fts"]
 ```
 
@@ -109,6 +109,8 @@ Raw JSON is preserved in `raw_payload` columns for conversations, messages, mess
 ChatGPT exports are treated as a graph. The importer stores every mapping node as a message when possible and stores explicit parent/child edges in `message_edges`. The current path is marked separately so users can choose `--path current` or `--path all`.
 
 Claude exports are parsed defensively. Unknown fields are tolerated and preserved in raw payloads. Missing or malformed optional metadata produces warnings where useful, while missing required stable IDs fail clearly.
+
+The text of a Claude message comes from its `content` blocks, without thinking, tool calls, and tool output. The `text` field of an export repeats the text blocks and adds the thinking and notes such as "This block is not supported on your current device yet.", so it is used only when the blocks are missing or have neither text nor one of those types. A Claude conversation has a known current path if every message names the one before it in `parent_message_uuid`. If one does not, because a prompt was edited, an answer was retried, or an old export has no links, the path is unknown: the export does not say which branch is the current one. `internal/ingest/claudemessage` has both rules, for the import and for the schema upgrade.
 
 OpenClaw sessions are parsed as local transcript JSONL. When OpenClaw records a channel such as Discord or Telegram in `sourceChannel`, that origin is reflected in the conversation title. Sender labels, names, or usernames are stored in `messages.sender` when present, while the original event JSON remains preserved in `raw_payload`.
 

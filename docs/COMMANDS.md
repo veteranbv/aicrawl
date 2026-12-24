@@ -249,7 +249,7 @@ Defaults:
 - path: `current`
 - context around a message: `5` before and `5` after
 
-Use `--path all` to include non-current branches when they are stored.
+Use `--path all` to include non-current branches when they are stored. A Claude export does not say which branch is the current one, so for a Claude conversation with branches `current` lists every message too.
 
 Messages keep their indentation and blank lines. `messages` and `export markdown` read the text from the raw payload. If that text does not match the text that was archived, they show the search text, which has no layout.
 

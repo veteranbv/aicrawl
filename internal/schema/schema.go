@@ -6,7 +6,7 @@ import (
 	"fmt"
 )
 
-const Version = 4
+const Version = 5
 
 var migrationV1 = []string{
 	`create table if not exists providers (
@@ -219,6 +219,11 @@ func migrateOnce(ctx context.Context, db *sql.DB) error {
 			return fmt.Errorf("apply schema v%d: %w", next, err)
 		}
 	}
+	if next == 5 {
+		if err := rebuildClaude(ctx, tx); err != nil {
+			return fmt.Errorf("apply schema v%d: %w", next, err)
+		}
+	}
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf("pragma user_version = %d", next)); err != nil {
 		return fmt.Errorf("set user_version %d: %w", next, err)
 	}
@@ -238,6 +243,8 @@ func migrationStatements(version int) []string {
 		return migrationV3
 	case 4:
 		return migrationV4
+	case 5:
+		return migrationV5
 	default:
 		return nil
 	}

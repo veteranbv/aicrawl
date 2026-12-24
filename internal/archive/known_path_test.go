@@ -68,3 +68,18 @@ func TestCurrentPathIsEmptyWhenEveryMessageIsKnownToBeOffIt(t *testing.T) {
 		})
 	}
 }
+
+func TestACopyThatKnowsItsPathLeavesTheOtherMessagesOnTheirs(t *testing.T) {
+	ctx := context.Background()
+	first := chatCopy("first", earlier, true, "a", "b")
+	second := chatCopy("second", later, true, "a")
+	second.Messages[0].IsCurrentPath = false
+	ar := importCopies(t, first, second)
+	rows, err := ar.Messages(ctx, "chatgpt:chat", "current")
+	if err != nil {
+		t.Fatalf("messages: %v", err)
+	}
+	if len(rows) != 1 || rows[0].RawID != "b" || !rows[0].IsCurrentPath {
+		t.Fatalf("current path = %+v, want message b", rows)
+	}
+}
