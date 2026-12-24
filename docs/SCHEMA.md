@@ -1,6 +1,6 @@
 # Schema
 
-`aicrawl` uses SQLite schema version 4. Migrations are managed with `PRAGMA user_version`; binaries fail fast when a database has a newer schema version than they support.
+`aicrawl` uses SQLite schema version 5. Migrations are managed with `PRAGMA user_version`; binaries fail fast when a database has a newer schema version than they support.
 
 ## Migration Contract
 
@@ -10,6 +10,11 @@
 - Migration v2 adds durable sync cursor columns to `sync_state` and backfills `last_checked_at` from existing import freshness.
 - Migration v3 adds `conversation_sync_status` for non-destructive live web detail state such as inaccessible conversations.
 - Migration v4 adds the backfill columns to `sync_state` and clears existing `provider_updated_at` cursors once. Older versions moved the cursor past conversations that `--max-conversations` or an app cache sync had left out, so the next live syncs go through the whole list again. Archived rows are kept.
+- Migration v5 repairs what earlier versions stored wrongly. It runs once, in one transaction, and removes no message text.
+  - From the archive itself: the text, parents, edges, and path of Claude messages, the role of OpenClaw tool results, and Claude Code subagents that were stored as part of the session that started them.
+  - From the source files: it clears `completed_at` for Codex, Claude Code, Cursor, and Hermes imports, so the next import reads each file once more. That brings back missing dates, and separates forked Codex sessions from the session that they were stored in. The import of a fork takes its lines out of that session and restores the messages that they had replaced, from `message_versions` if the file of the session is gone.
+  - If the file of a fork is gone, its lines stay in the session. If a Cursor or Hermes file is gone, its dates stay missing.
+  - It clears the update time of a Codex conversation that has a message with more than one version, or a start time after its first message, because that time can come from a fork. The next import of the file sets it again.
 - Read-write opens run migrations. Commands that start together can do this safely: each step reads the version again once it holds the write lock.
 - Read-only opens verify that the database is not newer than the binary.
 - Stored timestamps use fixed-width UTC text with nanosecond precision so SQLite text ordering matches chronological ordering.
@@ -43,6 +48,7 @@ Important columns:
 - `provider`: provider ID.
 - `source_hash`: hash of the source file, and of its `-wal` file if a SQLite source has one.
 - `source_label`: redacted source label for operator visibility.
+- `completed_at`: end of the import. Without it, an import of the same file reads the file again.
 - count columns: conversations, messages, attachments, warnings.
 - `first_seen_at` and `last_seen_at`: re-import tracking.
 
@@ -92,7 +98,7 @@ Important columns:
 
 ### `message_edges`
 
-Explicit graph edges, used especially for ChatGPT `mapping` branches and regenerations.
+Explicit graph edges: ChatGPT `mapping` branches and regenerations, and the `parent_message_uuid` of Claude messages.
 
 Important columns:
 
@@ -181,7 +187,7 @@ Successful imports upsert `status = seen`. Live detail responses with 403, 404, 
 
 ## Raw Payload Preservation
 
-Raw JSON payloads are stored as text columns in v0.1. Parser bugs can be repaired later by revisiting the raw payloads without needing the original export file, although users should still keep source exports if they want an independent copy.
+Raw JSON payloads are stored as text columns in v0.1. Parser bugs can be repaired later by revisiting the raw payloads without needing the original export file, as migration v5 does, although users should still keep source exports if they want an independent copy.
 
 Raw payloads are not normalized, redacted, or rewritten. Normalization applies only to the searchable `text` projection and FTS body. `aicrawl messages` and Markdown export read the original text from the raw payload.
 

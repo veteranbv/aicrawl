@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/openclaw/aicrawl/internal/schema"
 	"github.com/openclaw/aicrawl/internal/textnorm"
 	"github.com/openclaw/aicrawl/internal/timefmt"
 )
@@ -513,6 +514,14 @@ func upsertConversation(ctx context.Context, tx *sql.Tx, sourceKind, importID, n
 			return err
 		}
 	}
+	if !older && hasUnknownPath(conversation.Messages) {
+		if _, err := tx.ExecContext(ctx, schema.ForgetCurrentPath, conversation.ID); err != nil {
+			return fmt.Errorf("clear the current path of conversation %s: %w", conversation.ID, err)
+		}
+	}
+	if err := takeBack(ctx, tx, importID, now, conversation); err != nil {
+		return err
+	}
 	if err := refreshConversationMessageCount(ctx, tx, conversation.ID); err != nil {
 		return err
 	}
@@ -530,6 +539,16 @@ func upsertConversation(ctx context.Context, tx *sql.Tx, sourceKind, importID, n
 		return err
 	}
 	return nil
+}
+
+// hasUnknownPath reports whether a copy says for none of its messages that it is on the current path or off it.
+func hasUnknownPath(messages []Message) bool {
+	for _, message := range messages {
+		if message.IsCurrentPath || message.IsPathKnown {
+			return false
+		}
+	}
+	return len(messages) > 0
 }
 
 // HasNewerCopy reports whether the archive holds a newer copy of a conversation than the one that was
@@ -623,15 +642,15 @@ func upsertMessage(ctx context.Context, tx *sql.Tx, importID, now, conversationI
 		text, raw, importID, importID, now, older); err != nil {
 		return fmt.Errorf("upsert message %s: %w", message.ID, err)
 	}
-	contentHash := sha256.Sum256([]byte(text + "\x00" + raw))
-	versionID := deterministicID("message-version", message.ID, hex.EncodeToString(contentHash[:]))
+	contentHash := schema.ContentHash(text, raw)
+	versionID := deterministicID("message-version", message.ID, contentHash)
 	if _, err := tx.ExecContext(ctx, `insert into message_versions (
 		id, message_id, content_hash, text, raw_payload, first_import_id, last_import_id, last_seen_at
 	) values (?, ?, ?, ?, ?, ?, ?, ?)
 	on conflict(message_id, content_hash) do update set
 		last_import_id = excluded.last_import_id,
 		last_seen_at = excluded.last_seen_at`,
-		versionID, message.ID, hex.EncodeToString(contentHash[:]), text, raw, importID, importID, now); err != nil {
+		versionID, message.ID, contentHash, text, raw, importID, importID, now); err != nil {
 		return fmt.Errorf("upsert message version %s: %w", message.ID, err)
 	}
 	return nil

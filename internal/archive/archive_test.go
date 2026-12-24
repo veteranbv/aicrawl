@@ -40,14 +40,29 @@ func TestMigrationUserVersionAndNewerFailFast(t *testing.T) {
 	}
 }
 
+// newArchive creates an empty archive for a test that puts tables of an older version into it.
+func newArchive(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "archive.db")
+	ar, err := archive.Open(context.Background(), path)
+	if err != nil {
+		t.Fatalf("create archive: %v", err)
+	}
+	if err := ar.Close(); err != nil {
+		t.Fatalf("close archive: %v", err)
+	}
+	return path
+}
+
 func TestMigrationV1ToV2AddsSyncCursorColumns(t *testing.T) {
 	ctx := context.Background()
-	dbPath := filepath.Join(t.TempDir(), "archive.db")
+	dbPath := newArchive(t)
 	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
-	if _, err := db.ExecContext(ctx, `create table sync_state (
+	if _, err := db.ExecContext(ctx, `drop table sync_state;
+	create table sync_state (
 		source_kind text primary key,
 		last_import_id text,
 		last_import_at text,
@@ -87,12 +102,13 @@ func TestMigrationV1ToV2AddsSyncCursorColumns(t *testing.T) {
 
 func TestMigrationV3ToV4ClearsWebCursorsOnce(t *testing.T) {
 	ctx := context.Background()
-	dbPath := filepath.Join(t.TempDir(), "archive.db")
+	dbPath := newArchive(t)
 	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
-	if _, err := db.ExecContext(ctx, `create table sync_state (
+	if _, err := db.ExecContext(ctx, `drop table sync_state;
+	create table sync_state (
 		source_kind text primary key,
 		last_import_id text,
 		last_import_at text,
