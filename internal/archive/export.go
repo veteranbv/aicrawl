@@ -52,7 +52,7 @@ func (a *Archive) ExportMarkdownWithOptions(ctx context.Context, opts MarkdownEx
 		Since:          opts.Since,
 		Until:          opts.Until,
 	}, func(conversation ConversationRow) error {
-		messages, err := a.Messages(ctx, conversation.ID, opts.PathMode)
+		messages, err := a.MessagesWithOptions(ctx, MessageOptions{ConversationID: conversation.ID, PathMode: opts.PathMode, OriginalText: opts.OriginalText})
 		if err != nil {
 			return err
 		}
@@ -109,7 +109,7 @@ func (a *Archive) exportMarkdownSearchResults(ctx context.Context, opts Markdown
 			UpdatedAt:    hit.UpdatedAt,
 			MessageCount: hit.MessageCount,
 		}
-		messages, err := a.Messages(ctx, conversation.ID, opts.PathMode)
+		messages, err := a.MessagesWithOptions(ctx, MessageOptions{ConversationID: conversation.ID, PathMode: opts.PathMode, OriginalText: opts.OriginalText})
 		if err != nil {
 			return count, err
 		}

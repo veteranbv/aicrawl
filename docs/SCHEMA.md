@@ -183,7 +183,7 @@ Successful imports upsert `status = seen`. Live detail responses with 403, 404, 
 
 Raw JSON payloads are stored as text columns in v0.1. Parser bugs can be repaired later by revisiting the raw payloads without needing the original export file, although users should still keep source exports if they want an independent copy.
 
-Raw payloads are not normalized, redacted, or rewritten. Normalization applies only to the searchable `text` projection and FTS body.
+Raw payloads are not normalized, redacted, or rewritten. Normalization applies only to the searchable `text` projection and FTS body. `aicrawl messages` and Markdown export read the original text from the raw payload.
 
 ## Stable IDs
 

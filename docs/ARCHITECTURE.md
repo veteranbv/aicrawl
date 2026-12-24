@@ -34,6 +34,7 @@ internal/ingest/
   cursorstore/            Cursor store.db/state.vscdb SQLite parser
   hermessession/          Hermes state.db and session JSON/JSONL parser
   localtext/              shared local transcript text/timestamp helpers
+  messagetext/            original message text from an archived raw payload
 internal/sync/
   browser/                browser-profile and CDP preflight for web sync
   cdp/                    narrow Chrome DevTools page-context fetch client
@@ -101,7 +102,7 @@ The network discovery parser consumes structured JSON captures, walks nested req
 
 The archive stores provider-prefixed stable IDs for conversations and messages. It does not expose SQLite row IDs as stable user-facing IDs.
 
-Raw JSON is preserved in `raw_payload` columns for conversations, messages, message versions, attachments, and accounts where available. Parsed columns are used for listing, filtering, and search. Normalized text is only the searchable projection; it does not replace raw payloads.
+Raw JSON is preserved in `raw_payload` columns for conversations, messages, message versions, attachments, and accounts where available. Parsed columns are used for listing, filtering, and search. Normalized text is only the searchable projection; it does not replace raw payloads. `internal/ingest/messagetext` reads the original text back from a raw payload for `messages` and Markdown export.
 
 ChatGPT exports are treated as a graph. The importer stores every mapping node as a message when possible and stores explicit parent/child edges in `message_edges`. The current path is marked separately so users can choose `--path current` or `--path all`.
 

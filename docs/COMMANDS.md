@@ -245,6 +245,8 @@ Defaults:
 
 Use `--path all` to include non-current branches when they are stored.
 
+Messages keep their indentation and blank lines. `messages` and `export markdown` read the text from the raw payload. If that text does not match the text that was archived, they show the search text, which has no layout.
+
 ## `search`
 
 Searches the FTS index.

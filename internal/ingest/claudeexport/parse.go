@@ -269,7 +269,7 @@ func parseMessage(raw json.RawMessage, conversationID, conversationRawID string,
 		Ordinal:        index,
 		IsCurrentPath:  true,
 		IsPathKnown:    true,
-		Text:           extractClaudeText(object),
+		Text:           textnorm.Normalize(MessageText(object)),
 		RawPayload:     raw,
 	}
 	var attachments []archive.Attachment
@@ -306,7 +306,8 @@ func parseAttachmentArray(object map[string]json.RawMessage, field, conversation
 	return attachments
 }
 
-func extractClaudeText(object map[string]json.RawMessage) string {
+// MessageText returns the text of an archived message from its raw payload, with its layout.
+func MessageText(object map[string]json.RawMessage) string {
 	parts := []string{}
 	if text := stringField(object, "text"); text != "" {
 		parts = append(parts, text)
@@ -314,7 +315,7 @@ func extractClaudeText(object map[string]json.RawMessage) string {
 	if raw, ok := object["content"]; ok {
 		parts = append(parts, extractText(raw)...)
 	}
-	return textnorm.Normalize(strings.Join(parts, "\n\n"))
+	return strings.Join(parts, "\n\n")
 }
 
 func extractText(raw json.RawMessage) []string {

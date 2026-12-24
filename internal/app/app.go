@@ -19,6 +19,7 @@ import (
 	"github.com/openclaw/aicrawl/internal/ingest/cursorstore"
 	"github.com/openclaw/aicrawl/internal/ingest/geminicli"
 	"github.com/openclaw/aicrawl/internal/ingest/hermessession"
+	"github.com/openclaw/aicrawl/internal/ingest/messagetext"
 	"github.com/openclaw/aicrawl/internal/ingest/openclawjsonl"
 	"github.com/openclaw/aicrawl/internal/sync/browser"
 	"github.com/openclaw/aicrawl/internal/sync/cdp"
@@ -1211,6 +1212,7 @@ func (a *App) messages(ctx context.Context, globals globalOptions, args []string
 		AroundID:       aroundID,
 		Before:         before,
 		After:          after,
+		OriginalText:   messagetext.Original,
 	})
 	if err != nil {
 		return err
@@ -1410,6 +1412,7 @@ func (a *App) export(ctx context.Context, globals globalOptions, args []string) 
 		Sort:           sortMode,
 		Since:          since,
 		Until:          until,
+		OriginalText:   messagetext.Original,
 	})
 	if err != nil {
 		return err

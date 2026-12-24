@@ -358,10 +358,7 @@ func parseJSONMessage(raw json.RawMessage, sessionID string, ordinal int) (archi
 	if role == "session_meta" {
 		return archive.Message{}, false, false
 	}
-	text := ""
-	if rawContent, ok := object["content"]; ok {
-		text = localtext.Text(rawContent)
-	}
+	text := strings.TrimSpace(MessageText(object))
 	if text == "" {
 		return archive.Message{}, false, role != ""
 	}
@@ -469,7 +466,7 @@ func parseJSONLMessage(object map[string]json.RawMessage, sessionID string, line
 	if !hasContentField(object) {
 		return archive.Message{}, false, false
 	}
-	text := localtext.Text(object["content"])
+	text := strings.TrimSpace(MessageText(object))
 	if text == "" {
 		return archive.Message{}, false, role != ""
 	}
@@ -489,6 +486,11 @@ func parseJSONLMessage(object map[string]json.RawMessage, sessionID string, line
 		Text:          text,
 		RawPayload:    raw,
 	}, true, false
+}
+
+// MessageText returns the text of an archived message from its raw payload, with its layout.
+func MessageText(object map[string]json.RawMessage) string {
+	return localtext.Text(object["content"])
 }
 
 func hasContentField(object map[string]json.RawMessage) bool {
