@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/openclaw/aicrawl/internal/archive"
+	"github.com/openclaw/aicrawl/internal/ingest/codexjsonl"
 	"github.com/openclaw/aicrawl/internal/ingest/geminicli"
 )
 
@@ -215,8 +216,10 @@ func matchesImportSourceFile(path, provider string) bool {
 	name := strings.ToLower(filepath.Base(path))
 	ext := strings.ToLower(filepath.Ext(path))
 	switch provider {
-	case "openclaw", "codex", "claude-code":
+	case "openclaw", "claude-code":
 		return ext == ".jsonl"
+	case "codex":
+		return codexjsonl.IsSessionFile(path)
 	case "gemini":
 		return geminicli.IsSessionFile(path)
 	case "cursor":

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/klauspost/compress/zstd"
 	"github.com/openclaw/aicrawl/internal/archive"
 	"github.com/openclaw/aicrawl/internal/ingest/localtext"
 )
@@ -16,7 +17,22 @@ import (
 const (
 	Provider   = "codex"
 	SourceKind = "codex_jsonl"
+	// Codex can compress a session that has not changed for a week. It replaces the .jsonl file then,
+	// and unpacks it again to go on with the session.
+	compressedExt = ".zst"
 )
+
+// IsSessionFile reports whether a file is a Codex session, compressed or not. Of a session that has
+// both files, only the .jsonl one counts, as for Codex.
+func IsSessionFile(path string) bool {
+	path, compressed := strings.CutSuffix(path, compressedExt)
+	if compressed {
+		if _, err := os.Stat(path); err == nil {
+			return false
+		}
+	}
+	return strings.EqualFold(filepath.Ext(path), ".jsonl")
+}
 
 func StreamFile(path string, emit archive.ConversationEmitter) (archive.ParsedSource, error) {
 	if emit == nil {
@@ -27,7 +43,17 @@ func StreamFile(path string, emit archive.ConversationEmitter) (archive.ParsedSo
 		return archive.ParsedSource{}, fmt.Errorf("open Codex JSONL: %w", err)
 	}
 	defer file.Close()
-	conversation, warnings, err := parseReader(file, filepath.Base(path))
+	var reader io.Reader = file
+	path, compressed := strings.CutSuffix(path, compressedExt)
+	if compressed {
+		decoder, err := zstd.NewReader(file, zstd.WithDecoderConcurrency(1))
+		if err != nil {
+			return archive.ParsedSource{}, fmt.Errorf("open compressed Codex JSONL: %w", err)
+		}
+		defer decoder.Close()
+		reader = decoder
+	}
+	conversation, warnings, err := parseReader(reader, filepath.Base(path))
 	if err != nil {
 		return archive.ParsedSource{}, err
 	}

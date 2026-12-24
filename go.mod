@@ -3,6 +3,7 @@ module github.com/openclaw/aicrawl
 go 1.26.2
 
 require (
+	github.com/klauspost/compress v1.21.0
 	github.com/openclaw/crawlkit v0.11.0
 	modernc.org/sqlite v1.50.1
 	nhooyr.io/websocket v1.8.17
