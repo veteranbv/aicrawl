@@ -351,6 +351,47 @@ func TestSessionFetchAcceptsResponseAboveLibraryReadLimit(t *testing.T) {
 	}
 }
 
+func TestResolveWebSocketURLSkipsPagesOfOtherSites(t *testing.T) {
+	foreign := map[string]string{"type": "page", "url": "https://other.example/", "webSocketDebuggerUrl": "ws://127.0.0.1:9999/other"}
+	provider := map[string]string{"type": "page", "url": "https://chatgpt.com/", "webSocketDebuggerUrl": "ws://127.0.0.1:9999/provider"}
+	for name, lists := range map[string][][]map[string]string{
+		"provider page is open":             {{foreign, provider}},
+		"provider page has to be opened":    {{foreign}, {foreign, provider}},
+		"provider page never becomes ready": {{foreign}, {foreign}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			listed := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/json/list":
+					_ = json.NewEncoder(w).Encode(lists[min(listed, len(lists)-1)])
+					listed++
+				case "/json/new":
+					// The new page has no debugger URL yet, so the list is read again.
+					_ = json.NewEncoder(w).Encode(map[string]string{"type": "page", "url": "https://chatgpt.com/"})
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			got, err := resolveWebSocketURL(context.Background(), server.Client(), Options{
+				Endpoint:       server.URL,
+				HomeURL:        "https://chatgpt.com/",
+				AllowedOrigins: []string{"https://chatgpt.com"},
+			})
+			if name == "provider page never becomes ready" {
+				if err == nil {
+					t.Fatalf("attached to %q, want an error", got)
+				}
+				return
+			}
+			if err != nil || got != provider["webSocketDebuggerUrl"] {
+				t.Fatalf("attached to %q, err %v, want the provider page", got, err)
+			}
+		})
+	}
+}
+
 func TestOpenRejectsOpenedTargetOutsideAllowedOrigins(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

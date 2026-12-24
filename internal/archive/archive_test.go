@@ -264,6 +264,34 @@ func TestSyncStateRecordsSourceHashAndProviderCursor(t *testing.T) {
 	}
 }
 
+func TestRecordWebSyncNoChangesKeepsInaccessibleStatuses(t *testing.T) {
+	ctx := context.Background()
+	ar, err := archive.Open(ctx, filepath.Join(t.TempDir(), "archive.db"))
+	if err != nil {
+		t.Fatalf("open archive: %v", err)
+	}
+	defer ar.Close()
+	statuses := []archive.ConversationSyncStatus{{
+		SourceKind:     "chatgpt_web",
+		Provider:       "chatgpt",
+		RawID:          "gone",
+		ConversationID: "chatgpt:gone",
+		Status:         "inaccessible",
+		HTTPStatus:     404,
+	}}
+	if err := ar.RecordWebSyncNoChanges(ctx, "chatgpt_web", archive.SyncCursor{}, statuses); err != nil {
+		t.Fatalf("record no-change sync: %v", err)
+	}
+	var status string
+	var httpStatus int
+	if err := ar.DB().QueryRowContext(ctx, `select status, http_status from conversation_sync_status where raw_id = 'gone'`).Scan(&status, &httpStatus); err != nil {
+		t.Fatalf("read status of the inaccessible conversation: %v", err)
+	}
+	if status != "inaccessible" || httpStatus != 404 {
+		t.Fatalf("status = %q %d, want inaccessible 404", status, httpStatus)
+	}
+}
+
 func TestImportIdempotentAndReservedSearch(t *testing.T) {
 	ctx := context.Background()
 	dbPath := t.TempDir() + "/archive.db"
