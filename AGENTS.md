@@ -41,6 +41,10 @@ Keep provider formats and the archive schema in this repo. Export and transcript
 | A live web sync that stops at `--max-conversations` never marks an unfetched conversation as synced, and later runs fetch the rest | `TestFetchLiveCappedRunsNeverSkipAConversation`, `TestFetchLiveRepeatedPageLeavesTheCursor`, `TestSyncWebCappedRunsReachEveryConversation`, `TestSyncStateKeepsTheBackfillUntilARunFinishes`, `formal/tla/WebSyncBackfillLifecycle.tla` |
 | A ChatGPT app cache sync does not move the web sync cursor | `TestFetchLiveSeededRunLeavesTheCursor`, `TestSyncWebAppCacheRunDoesNotHideOtherConversations` |
 | Browser launch fails fast on early exit without killing a reaped process, and CDP rejects foreign opened targets and userinfo-bearing URLs | `TestLaunchProfileFailsFastWhenBrowserExitsEarly`, `TestOpenRejectsOpenedTargetOutsideAllowedOrigins`, `TestSessionFetchRejectsUserinfoInURL`, `formal/tla/BrowserLaunchCDPLifecycle.tla` |
+| A browser that never opens its debugging port is stopped | `TestLaunchProfileStopsABrowserThatNeverOpensItsPort` |
+| Live web sync attaches only to a page of the provider | `TestResolveWebSocketURLSkipsPagesOfOtherSites` |
+| The fetched batch file is private and removed after the import | `TestLiveSyncBatchFileIsPrivate`, `TestSyncWebRemovesTheFetchedBatchFile` |
+| A sync with nothing new still records inaccessible conversations | `TestRecordWebSyncNoChangesKeepsInaccessibleStatuses` |
 | Security boundaries and parsers uphold fuzz invariants offline (`sqlsafe`, ZIP paths, Markdown export filenames/headings, `textnorm`, `webdiscover`, ChatGPT export graph/timestamps, CDP origin allowlist) | `FuzzValidateReadOnlySQL`, `FuzzMarkdownExportSanitization`, `FuzzValidateZipEntry`, `FuzzTextNormAndQuery`, `FuzzDiscoverRedaction`, `FuzzParseChatGPTData`, `FuzzOriginAllowed` |
 
 Fix the code when one of these tests fails. Change a test only when the product behavior is supposed to change. Add a row when a test or a type enforces a new rule.

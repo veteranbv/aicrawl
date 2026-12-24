@@ -9,6 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -167,6 +170,48 @@ func TestLaunchProfileFailsFastWhenBrowserExitsEarly(t *testing.T) {
 	}
 	if elapsed > 2*time.Second {
 		t.Fatalf("LaunchProfile waited %v instead of failing fast when browser exited early", elapsed)
+	}
+}
+
+func TestLaunchProfileStopsABrowserThatNeverOpensItsPort(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake browser script uses sh")
+	}
+	dir := t.TempDir()
+	browserPath, pidPath := filepath.Join(dir, "hanging-browser"), filepath.Join(dir, "pid")
+	if err := os.WriteFile(browserPath, []byte("#!/bin/sh\necho $$ > '"+pidPath+"'\nexec sleep 30\n"), 0o700); err != nil {
+		t.Fatalf("write hanging browser: %v", err)
+	}
+	started := time.Now()
+	_, err := LaunchProfile(context.Background(), LaunchOptions{
+		Provider:    "chatgpt",
+		ProfilePath: filepath.Join(dir, "profile"),
+		BrowserPath: browserPath,
+		Wait:        2 * time.Second,
+	})
+	elapsed := time.Since(started)
+	if err == nil {
+		t.Fatalf("LaunchProfile succeeded for a browser that never opened its port")
+	}
+	data, err := os.ReadFile(pidPath)
+	if err != nil {
+		t.Fatalf("read browser pid: %v", err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		t.Fatalf("parse browser pid: %v", err)
+	}
+	process, err := os.FindProcess(pid)
+	if err != nil {
+		t.Fatalf("find browser process: %v", err)
+	}
+	if process.Signal(syscall.Signal(0)) == nil {
+		_ = process.Kill()
+		t.Fatalf("browser is still running after LaunchProfile gave up")
+	}
+	// Without the kill, LaunchProfile would return only once the browser exits by itself.
+	if elapsed > 15*time.Second {
+		t.Fatalf("LaunchProfile returned after %v, want it to stop the browser", elapsed)
 	}
 }
 

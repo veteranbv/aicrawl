@@ -1850,6 +1850,44 @@ func TestSyncWebAppCacheRunDoesNotHideOtherConversations(t *testing.T) {
 	}
 }
 
+func TestSyncWebRemovesTheFetchedBatchFile(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	t.Setenv("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
+	server := newFakeChatGPTCDPServer(t)
+	defer server.Close()
+	cli := New()
+	cli.stdout = &bytes.Buffer{}
+	if err := cli.Run(context.Background(), []string{"sync", "web", "--provider", "chatgpt", "--cdp-url", server.URL, "--json"}); err != nil {
+		t.Fatalf("sync web: %v", err)
+	}
+	// The directory shows that the sync did write a batch file.
+	entries, err := os.ReadDir(filepath.Join(home, ".cache", "aicrawl", "live-sync"))
+	if err != nil {
+		t.Fatalf("read live sync cache dir: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("%d batch files with chat text left behind", len(entries))
+	}
+}
+
+func TestLiveSyncBatchFileIsPrivate(t *testing.T) {
+	path, cleanup, err := writeLiveSyncTemp(runtime{CacheDir: t.TempDir()}, "chatgpt", []byte("[]"))
+	if err != nil {
+		t.Fatalf("write batch file: %v", err)
+	}
+	defer cleanup()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat batch file: %v", err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Fatalf("batch file mode = %o, want 600", got)
+	}
+}
+
 func TestSyncWebDryRunReportsChatGPTAppCacheIDsWithoutCreatingArchive(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
