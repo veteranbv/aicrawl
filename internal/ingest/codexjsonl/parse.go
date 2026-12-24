@@ -43,6 +43,7 @@ func parseReader(r io.Reader, fallbackID string) (archive.Conversation, []string
 	title := "Codex session " + rawID
 	var createdAt string
 	var rawConversation json.RawMessage
+	identified := false
 	var messages []archive.Message
 	warnings := []string{}
 	for ordinal := 0; ; ordinal++ {
@@ -66,11 +67,17 @@ func parseReader(r io.Reader, fallbackID string) (archive.Conversation, []string
 		}
 		eventType := localtext.StringField(object, "type")
 		if eventType == "session_meta" {
+			// The first one is of this session. A fork can have a copy of the one of the session it
+			// was forked from after it.
+			if identified {
+				continue
+			}
 			var payload map[string]json.RawMessage
 			_ = json.Unmarshal(object["payload"], &payload)
 			if id := localtext.StringField(payload, "id"); id != "" {
 				rawID = id
 				title = "Codex session " + id
+				identified = true
 			}
 			createdAt = localtext.TimeField(object, "timestamp")
 			rawConversation = append(rawConversation[:0], line...)
