@@ -102,10 +102,7 @@ func parseMessage(raw json.RawMessage, sessionID string, ordinal int) (archive.M
 	}
 	sourceType := localtext.StringField(object, "type")
 	role := normalizeRole(sourceType)
-	text := ""
-	if rawContent, ok := object["content"]; ok {
-		text = visibleText(rawContent)
-	}
+	text := strings.TrimSpace(MessageText(object))
 	if text == "" {
 		return archive.Message{}, false
 	}
@@ -132,16 +129,16 @@ func parseMessage(raw json.RawMessage, sessionID string, ordinal int) (archive.M
 	}, true
 }
 
-// visibleText leaves out the parts that hold the model's thoughts.
-func visibleText(content json.RawMessage) string {
+// MessageText returns the text of an archived message from its raw payload, with its layout.
+// It leaves out the parts that hold the model's thoughts.
+func MessageText(object map[string]json.RawMessage) string {
 	var parts []json.RawMessage
-	if err := json.Unmarshal(content, &parts); err != nil {
-		parts = []json.RawMessage{content}
+	if err := json.Unmarshal(object["content"], &parts); err != nil {
+		parts = []json.RawMessage{object["content"]}
 	}
 	var texts []string
 	for _, part := range parts {
-		var object map[string]json.RawMessage
-		if err := json.Unmarshal(part, &object); err == nil && string(object["thought"]) == "true" {
+		if string(localtext.Object(part)["thought"]) == "true" {
 			continue
 		}
 		if text := localtext.Text(part); text != "" {

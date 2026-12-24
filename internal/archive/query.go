@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/openclaw/aicrawl/internal/textnorm"
 	"github.com/openclaw/crawlkit/store"
@@ -239,7 +240,7 @@ func (a *Archive) Messages(ctx context.Context, conversationID, pathMode string)
 }
 
 func (a *Archive) MessagesWithOptions(ctx context.Context, opts MessageOptions) ([]MessageRow, error) {
-	rows, err := a.conversationMessages(ctx, opts.ConversationID, opts.PathMode)
+	rows, err := a.conversationMessages(ctx, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -270,11 +271,12 @@ func (a *Archive) MessagesWithOptions(ctx context.Context, opts MessageOptions) 
 	return rows[start:end], nil
 }
 
-func (a *Archive) conversationMessages(ctx context.Context, conversationID, pathMode string) ([]MessageRow, error) {
+func (a *Archive) conversationMessages(ctx context.Context, opts MessageOptions) ([]MessageRow, error) {
+	conversationID := opts.ConversationID
 	if strings.TrimSpace(conversationID) == "" {
 		return nil, fmt.Errorf("conversation id is required")
 	}
-	pathMode = normalizedPathMode(pathMode)
+	pathMode := normalizedPathMode(opts.PathMode)
 	where := "where conversation_id = ?"
 	args := []any{conversationID}
 	if pathMode == "current" {
@@ -289,7 +291,7 @@ func (a *Archive) conversationMessages(ctx context.Context, conversationID, path
 		}
 	}
 	rows, err := a.DB().QueryContext(ctx, `select id, provider, conversation_id, raw_id, coalesce(parent_id, ''),
-		role, coalesce(created_at, ''), coalesce(updated_at, ''), ordinal, is_current_path, text
+		role, coalesce(created_at, ''), coalesce(updated_at, ''), ordinal, is_current_path, text, raw_payload
 		from messages `+where+`
 		order by ordinal, coalesce(created_at, ''), id`, args...)
 	if err != nil {
@@ -300,14 +302,29 @@ func (a *Archive) conversationMessages(ctx context.Context, conversationID, path
 	for rows.Next() {
 		var row MessageRow
 		var current int
+		var raw sql.RawBytes
 		if err := rows.Scan(&row.ID, &row.Provider, &row.ConversationID, &row.RawID, &row.ParentID,
-			&row.Role, &row.CreatedAt, &row.UpdatedAt, &row.Ordinal, &current, &row.Text); err != nil {
+			&row.Role, &row.CreatedAt, &row.UpdatedAt, &row.Ordinal, &current, &row.Text, &raw); err != nil {
 			return nil, err
+		}
+		if opts.OriginalText != nil {
+			row.Text = displayText(row.Text, opts.OriginalText(row.Provider, raw))
 		}
 		row.IsCurrentPath = current != 0
 		out = append(out, row)
 	}
 	return out, rows.Err()
+}
+
+// displayText returns the original text if it is the text that was archived, and the stored search
+// text otherwise. It takes out only carriage returns and blank space around the text.
+func displayText(stored, original string) string {
+	if textnorm.Normalize(original) != stored {
+		return stored
+	}
+	original = strings.TrimRightFunc(strings.ReplaceAll(original, "\r", ""), unicode.IsSpace)
+	start := strings.IndexFunc(original, func(r rune) bool { return !unicode.IsSpace(r) })
+	return original[strings.LastIndexByte(original[:max(start, 0)], '\n')+1:]
 }
 
 func (a *Archive) Search(ctx context.Context, query, provider string, limit int) ([]SearchHit, error) {

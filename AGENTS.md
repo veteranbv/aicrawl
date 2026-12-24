@@ -38,6 +38,7 @@ Keep provider formats and the archive schema in this repo. Export and transcript
 | `aicrawl sql` rejects writes | `TestValidateReadOnlySQL` |
 | ZIP import rejects `..` and absolute paths | `TestReadJSONSourceRejectsZipTraversal`, `TestReadJSONSourceRejectsAbsoluteZipPaths` |
 | Creating a runtime directory does not chmod an existing parent | `TestEnsurePrivateDirDoesNotChmodExistingParent` |
+| `messages` and Markdown export show the text as the provider wrote it, for every provider, and only if it matches the archived text | `TestMessagesAndMarkdownKeepTheLayoutOfEveryProvider`, `TestDisplayText` |
 | Markdown export continues past one page of conversations | `TestExportMarkdownExportsPastIterationBatch` |
 | ChatGPT CDP fetch builds a bearer header inside the page | `TestSessionFetchWithAuthSessionBuildsBearerHeaderInPage` |
 | Live web sync lists whole pages without skipping an item, keeps `provider_updated_at` cursors monotonic, and commits archive rows + cursor + statuses atomically | `TestFetchLivePaginationReachesItemsPastInaccessibleDetails`, `TestFetchLiveCursorDoesNotRegressOrAdvancePastCap`, `TestImportStreamWithSyncCommitsAtomicallyAndPreservesMonotonicCursor`, `formal/tla/WebSyncCursorLifecycle.tla` |

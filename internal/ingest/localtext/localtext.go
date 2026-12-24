@@ -33,9 +33,18 @@ func TimeField(object map[string]json.RawMessage, key string) string {
 	return ""
 }
 
+// Text returns the text of a content field with its layout, including indentation at the start.
 func Text(raw json.RawMessage) string {
-	parts := ExtractText(raw)
-	return strings.TrimSpace(strings.Join(parts, "\n\n"))
+	return strings.Join(ExtractText(raw), "\n\n")
+}
+
+// Object decodes a JSON object. Anything else gives nil.
+func Object(raw json.RawMessage) map[string]json.RawMessage {
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &object); err != nil {
+		return nil
+	}
+	return object
 }
 
 func ExtractText(raw json.RawMessage) []string {

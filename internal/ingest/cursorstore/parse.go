@@ -257,10 +257,7 @@ func parseBlobMessage(row blobRow, conversationRawID string, ordinal int) (archi
 	default:
 		return archive.Message{}, false
 	}
-	text := ""
-	if rawContent, ok := object["content"]; ok {
-		text = visibleMessageText(rawContent)
-	}
+	text := strings.TrimSpace(MessageText(object))
 	if text == "" {
 		return archive.Message{}, false
 	}
@@ -285,9 +282,9 @@ func parseBlobMessage(row blobRow, conversationRawID string, ordinal int) (archi
 	}, true
 }
 
-func visibleMessageText(raw json.RawMessage) string {
-	parts := visibleTextParts(raw)
-	return strings.TrimSpace(strings.Join(parts, "\n\n"))
+// MessageText returns the text of an archived message from its raw payload, with its layout.
+func MessageText(object map[string]json.RawMessage) string {
+	return strings.Join(visibleTextParts(object["content"]), "\n\n")
 }
 
 func visibleTextParts(raw json.RawMessage) []string {

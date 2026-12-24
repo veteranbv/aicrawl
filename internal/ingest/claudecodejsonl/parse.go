@@ -116,10 +116,7 @@ func parseMessage(object map[string]json.RawMessage, sessionID string, ordinal i
 	if role == "" {
 		role = eventType
 	}
-	text := ""
-	if rawContent, ok := messageObject["content"]; ok {
-		text = visibleMessageText(rawContent)
-	}
+	text := strings.TrimSpace(MessageText(object))
 	if text == "" {
 		return archive.Message{}, false
 	}
@@ -147,9 +144,10 @@ func parseMessage(object map[string]json.RawMessage, sessionID string, ordinal i
 	}, true
 }
 
-func visibleMessageText(raw json.RawMessage) string {
-	parts := visibleTextParts(raw)
-	return strings.TrimSpace(strings.Join(parts, "\n\n"))
+// MessageText returns the text of an archived message from its raw payload, with its layout.
+func MessageText(object map[string]json.RawMessage) string {
+	content := localtext.Object(object["message"])["content"]
+	return strings.Join(visibleTextParts(content), "\n\n")
 }
 
 func visibleTextParts(raw json.RawMessage) []string {

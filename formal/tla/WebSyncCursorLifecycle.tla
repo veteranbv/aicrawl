@@ -80,7 +80,7 @@ Init ==
     /\ runsLeft = MaxRuns
 
 \* Load existing provider_updated_at cursor and begin paginated live sync.
-StartPaginatedSync == \* internal/app/app.go:950
+StartPaginatedSync == \* internal/app/app.go:951
     /\ phase = "idle"
     /\ runsLeft > 0
     /\ LET loaded == IF dbCursorKind = "provider_updated_at" THEN dbCursorAt ELSE 0
@@ -114,7 +114,7 @@ StartSeededSync == \* internal/sync/chatgptweb/live.go:159
     /\ UNCHANGED <<tempFile, dbCursorKind, dbCursorAt, highWatermark, dbSyncEpoch, dbStatusEpoch>>
 
 \* Captured --source import sharing the same web source_kind.
-StartCapturedSourceImport == \* internal/app/app.go:924
+StartCapturedSourceImport == \* internal/app/app.go:925
     /\ phase = "idle"
     /\ runsLeft > 0
     /\ phase' = "source_import"
@@ -180,7 +180,7 @@ FinishSeededFetch == \* internal/sync/chatgptweb/live.go:267
 
 \* Write private temp batch JSON file when paginated sync fetched >= 1 conversation
 \* and stopped at its limit, at the end of the list, or at the cursor.
-WriteTempBatch == \* internal/app/app.go:1017
+WriteTempBatch == \* internal/app/app.go:1018
     /\ phase = "paginating"
     /\ fetched > 0
     /\ (capped \/ offset = FeedLen \/ cursorAfter > 0)
@@ -228,7 +228,7 @@ CommitLiveSyncAtomic == \* internal/archive/write.go:110
 
 \* Handled transaction rollback (parse error, invalid status, or SQLite error):
 \* database stays completely unchanged and defer cleanup() removes temp file.
-RollbackLiveSyncAtomic == \* internal/app/app.go:1021
+RollbackLiveSyncAtomic == \* internal/app/app.go:1022
     /\ phase = "temp_written"
     /\ tempFile = "present"
     /\ tempFile' = "absent"

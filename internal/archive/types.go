@@ -144,12 +144,17 @@ type MessageRow struct {
 	Text           string `json:"text"`
 }
 
+// OriginalText reads the text of a message from its raw payload.
+type OriginalText func(provider string, rawPayload []byte) string
+
 type MessageOptions struct {
 	ConversationID string
 	PathMode       string
 	AroundID       string
 	Before         int
 	After          int
+	// OriginalText gives messages their original layout. Without it they have the search text.
+	OriginalText OriginalText
 }
 
 type SearchHit struct {
@@ -216,4 +221,5 @@ type MarkdownExportOptions struct {
 	Sort           string
 	Since          string
 	Until          string
+	OriginalText   OriginalText
 }

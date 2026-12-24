@@ -116,10 +116,7 @@ func parseResponseItem(object map[string]json.RawMessage, sessionID string, ordi
 		return archive.Message{}, false
 	}
 	role := localtext.StringField(payload, "role")
-	text := ""
-	if rawContent, ok := payload["content"]; ok {
-		text = localtext.Text(rawContent)
-	}
+	text := strings.TrimSpace(MessageText(object))
 	if text == "" {
 		return archive.Message{}, false
 	}
@@ -137,6 +134,11 @@ func parseResponseItem(object map[string]json.RawMessage, sessionID string, ordi
 		Text:          text,
 		RawPayload:    raw,
 	}, true
+}
+
+// MessageText returns the text of an archived message from its raw payload, with its layout.
+func MessageText(object map[string]json.RawMessage) string {
+	return localtext.Text(localtext.Object(object["payload"])["content"])
 }
 
 func normalizeRole(role string) string {

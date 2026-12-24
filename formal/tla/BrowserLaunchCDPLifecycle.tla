@@ -150,7 +150,7 @@ PollTimeoutKillsAndReaps == \* internal/sync/browser/launch.go:101
                    targetOrigin, requestOrigin, cdpConn, fetchedCount, archiveWritten>>
 
 \* First run returns login_required report so the user can log in, without opening CDP or writing archive.
-FirstRunLoginReturn == \* internal/app/app.go:773
+FirstRunLoginReturn == \* internal/app/app.go:774
     /\ syncPhase = "login_return"
     /\ syncPhase' = "done"
     /\ UNCHANGED <<profileState, portFile, browserProc, exitNotified, killAfterReap,

@@ -336,9 +336,7 @@ func parseNode(raw json.RawMessage, key, conversationID, conversationRawID strin
 		record.role = messageRole(message)
 		record.createdAt = parseTimestamp(message, "create_time", rawID, &warnings)
 		record.updatedAt = parseTimestamp(message, "update_time", rawID, &warnings)
-		if rawContent, ok := message["content"]; ok {
-			record.text = textnorm.Normalize(strings.Join(extractText(rawContent), "\n\n"))
-		}
+		record.text = textnorm.Normalize(MessageText(object))
 	}
 	if record.role == "" {
 		record.role = "unknown"
@@ -417,6 +415,13 @@ func messageRole(message map[string]json.RawMessage) string {
 		return "unknown"
 	}
 	return role
+}
+
+// MessageText returns the text of an archived message from its raw payload, with its layout.
+func MessageText(object map[string]json.RawMessage) string {
+	var message map[string]json.RawMessage
+	_ = json.Unmarshal(object["message"], &message)
+	return strings.Join(extractText(message["content"]), "\n\n")
 }
 
 func extractText(raw json.RawMessage) []string {
