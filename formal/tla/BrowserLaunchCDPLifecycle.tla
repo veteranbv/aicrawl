@@ -135,16 +135,18 @@ PollDetectsEarlyExit == \* internal/sync/browser/launch.go:199
     /\ UNCHANGED <<profileState, portFile, browserProc, exitNotified, killAfterReap,
                    firstRun, reusedExisting, targetOrigin, requestOrigin, cdpConn, fetchedCount, archiveWritten>>
 
-\* waitForLaunchEndpoint times out or ctx cancels while child is still starting:
-\* LaunchProfile kills the live process and waits on <-exited so it is reaped cleanly.
+\* waitForLaunchEndpoint times out or ctx cancels, possibly just after the child exited:
+\* LaunchProfile takes a pending exit first, and only without one kills the process and
+\* waits on <-exited so it is reaped cleanly.
 PollTimeoutKillsAndReaps == \* internal/sync/browser/launch.go:101
     /\ syncPhase = "polling"
-    /\ browserProc = "starting"
-    /\ exitNotified = FALSE
+    /\ browserProc \in {"starting", "reaped"}
+    /\ LET kills == ~exitNotified
+       IN killAfterReap' = (kills /\ browserProc = "reaped")
     /\ browserProc' = "reaped"
     /\ exitNotified' = TRUE
     /\ syncPhase' = "failed"
-    /\ UNCHANGED <<profileState, portFile, killAfterReap, firstRun, reusedExisting,
+    /\ UNCHANGED <<profileState, portFile, firstRun, reusedExisting,
                    targetOrigin, requestOrigin, cdpConn, fetchedCount, archiveWritten>>
 
 \* First run returns login_required report so the user can log in, without opening CDP or writing archive.

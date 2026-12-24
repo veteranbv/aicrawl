@@ -27,7 +27,7 @@ Those IDs seed the normal authenticated ChatGPT web detail fetch:
 GET https://chatgpt.com/backend-api/conversation/<conversation-id>
 ```
 
-Authentication remains in the attached or launched browser profile. The native app cache path is used only for ID discovery; transcript payloads still come from same-origin ChatGPT web calls and are imported under `chatgpt_web`.
+Authentication remains in the attached or launched browser profile. The native app cache path is used only for ID discovery; transcript payloads still come from same-origin ChatGPT web calls and are imported under `chatgpt_web`. An app cache sync does not move the `chatgpt_web` cursor.
 
 ## Drift Behavior
 

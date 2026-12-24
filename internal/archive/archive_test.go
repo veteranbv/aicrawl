@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -82,6 +83,118 @@ func TestMigrationV1ToV2AddsSyncCursorColumns(t *testing.T) {
 	if !ok || state.LastCheckedAt != state.LastImportAt || state.ConversationCount != 2 || state.MessageCount != 3 {
 		t.Fatalf("migrated sync state = %+v", state)
 	}
+}
+
+func TestMigrationV3ToV4ClearsWebCursorsOnce(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "archive.db")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `create table sync_state (
+		source_kind text primary key,
+		last_import_id text,
+		last_import_at text,
+		conversation_count integer not null default 0,
+		message_count integer not null default 0,
+		updated_at text not null,
+		last_checked_at text,
+		cursor_kind text not null default '',
+		cursor_value text not null default '',
+		cursor_at text,
+		last_candidate_count integer not null default 0
+	);
+	insert into sync_state(source_kind, conversation_count, updated_at, cursor_kind, cursor_value, cursor_at) values
+		('chatgpt_web', 50, '2026-06-07T10:00:00.000000000Z', 'provider_updated_at', '2026-06-07T10:00:00.000000000Z', '2026-06-07T10:00:00.000000000Z'),
+		('codex_jsonl', 7, '2026-06-07T10:00:00.000000000Z', 'source_hash', 'abc', null);
+	pragma user_version = 3;`); err != nil {
+		t.Fatalf("seed v3 db: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close v3 db: %v", err)
+	}
+
+	// status reads an archive that no newer version has written to yet.
+	readOnly, err := archive.OpenReadOnly(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("open v3 archive read only: %v", err)
+	}
+	state, ok, err := readOnly.SyncState(ctx, "chatgpt_web")
+	if err != nil || !ok || state.CursorAt != "2026-06-07T10:00:00.000000000Z" {
+		t.Fatalf("read only v3 sync state = %+v ok=%v err=%v", state, ok, err)
+	}
+	if err := readOnly.Close(); err != nil {
+		t.Fatalf("close read only archive: %v", err)
+	}
+
+	ar, err := archive.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("open migrated archive: %v", err)
+	}
+	state, ok, err = ar.SyncState(ctx, "chatgpt_web")
+	if err != nil || !ok || state.CursorKind != "" || state.CursorValue != "" || state.CursorAt != "" || state.ConversationCount != 50 {
+		t.Fatalf("migrated web sync state = %+v ok=%v err=%v, want no cursor", state, ok, err)
+	}
+	state, ok, err = ar.SyncState(ctx, "codex_jsonl")
+	if err != nil || !ok || state.CursorKind != "source_hash" || state.CursorValue != "abc" {
+		t.Fatalf("migrated local sync state = %+v ok=%v err=%v, want it unchanged", state, ok, err)
+	}
+
+	cursor := archive.SyncCursor{Kind: "provider_updated_at", Value: "2026-06-08T10:00:00.000000000Z", At: "2026-06-08T10:00:00.000000000Z"}
+	if err := ar.UpdateSyncCursor(ctx, "chatgpt_web", cursor); err != nil {
+		t.Fatalf("update sync cursor: %v", err)
+	}
+	if err := ar.Close(); err != nil {
+		t.Fatalf("close archive: %v", err)
+	}
+	ar, err = archive.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("reopen archive: %v", err)
+	}
+	defer ar.Close()
+	if state, _, err = ar.SyncState(ctx, "chatgpt_web"); err != nil || state.CursorAt != cursor.At {
+		t.Fatalf("reopened sync state = %+v err=%v, want the new cursor kept", state, err)
+	}
+}
+
+func TestSyncStateKeepsTheBackfillUntilARunFinishes(t *testing.T) {
+	ctx := context.Background()
+	ar, err := archive.Open(ctx, filepath.Join(t.TempDir(), "archive.db"))
+	if err != nil {
+		t.Fatalf("open archive: %v", err)
+	}
+	defer ar.Close()
+	sourcePath := filepath.Join(t.TempDir(), "source.fixture.json")
+	if err := writeTestSource(sourcePath); err != nil {
+		t.Fatalf("write source: %v", err)
+	}
+	none := func(archive.ConversationEmitter) error { return nil }
+	const newest, resume = "2026-06-08T12:00:00.000000000Z", "2026-06-08T11:00:00.000000000Z"
+	check := func(step, cursorAt, backfillNewestAt, backfillResumeAt string, backfillResumeIDs ...string) {
+		t.Helper()
+		state, ok, err := ar.SyncState(ctx, "chatgpt_web")
+		if err != nil || !ok {
+			t.Fatalf("%s: ok=%v err=%v", step, ok, err)
+		}
+		if state.CursorKind != "provider_updated_at" || state.CursorAt != cursorAt || state.BackfillNewestAt != backfillNewestAt || state.BackfillResumeAt != backfillResumeAt || !slices.Equal(state.BackfillResumeIDs, backfillResumeIDs) {
+			t.Fatalf("%s: sync state = %+v", step, state)
+		}
+	}
+
+	capped := archive.SyncCursor{Kind: "provider_updated_at", BackfillNewestAt: newest, BackfillResumeAt: resume, BackfillResumeIDs: []string{"c1", `c"2,`}}
+	if _, err := ar.ImportStreamWithSync(ctx, sourcePath, "chatgpt", "chatgpt_web", capped, nil, none); err != nil {
+		t.Fatalf("capped sync: %v", err)
+	}
+	check("after a capped sync", "", newest, resume, capped.BackfillResumeIDs...)
+	if _, err := ar.ImportStream(ctx, sourcePath, "chatgpt", "chatgpt_web", none); err != nil {
+		t.Fatalf("captured source import: %v", err)
+	}
+	check("after a captured source import", "", newest, resume, capped.BackfillResumeIDs...)
+	if err := ar.RecordWebSyncNoChanges(ctx, "chatgpt_web", archive.SyncCursor{Kind: "provider_updated_at", Value: newest, At: newest}, nil); err != nil {
+		t.Fatalf("finished sync: %v", err)
+	}
+	check("after a finished sync", newest, "", "")
 }
 
 func TestSyncStateRecordsSourceHashAndProviderCursor(t *testing.T) {

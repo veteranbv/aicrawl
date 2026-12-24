@@ -147,6 +147,7 @@ Expected result:
 - Directory dry-runs for local transcript providers report aggregate source counts without writing the archive or emitting private source paths.
 - `status --json` reports `web_sync` freshness for ChatGPT and Claude web source kinds plus `local_sources` freshness for local transcript providers, including `last_checked_at`, cursor metadata, and candidate counts when available.
 - Repeated live web syncs with unchanged provider update cursors return a successful no-change result instead of re-importing the same detail payload.
+- Repeated live web syncs with a small `--max-conversations` warn while conversations are left and then archive all of them.
 - Live web sync records 403/404/410 detail responses in `conversation_sync_status` as `inaccessible` while preserving accessible conversations from the same batch and without deleting existing archive rows.
 - Optional live-browser dry-runs report `source.kind` as `live_list` with candidate counts, or `live_list_unavailable` with a warning when no provider page target is attached; they do not write the archive.
 - `scripts/live-provider-smoke.sh` reports only aggregate JSON fields and uses isolated runtime directories for dry-run/write field smoke.

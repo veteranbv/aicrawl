@@ -3,6 +3,7 @@ package archive
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -61,8 +62,15 @@ func (a *Archive) SyncState(ctx context.Context, sourceKind string) (SyncState, 
 	var cursorKind sql.NullString
 	var cursorValue sql.NullString
 	var cursorAt sql.NullString
+	var backfillNewestAt sql.NullString
+	var backfillResumeAt sql.NullString
+	var backfillResumeIDs sql.NullString
+	backfillColumns := "backfill_newest_at, backfill_resume_at, backfill_resume_ids"
+	if version < 4 {
+		backfillColumns = "null, null, null"
+	}
 	err = a.DB().QueryRowContext(ctx, `select source_kind, last_import_id, last_import_at,
-		last_checked_at, cursor_kind, cursor_value, cursor_at, last_candidate_count,
+		last_checked_at, cursor_kind, cursor_value, cursor_at, `+backfillColumns+`, last_candidate_count,
 		conversation_count, message_count, updated_at
 		from sync_state
 		where source_kind = ?`, sourceKind).Scan(
@@ -73,6 +81,9 @@ func (a *Archive) SyncState(ctx context.Context, sourceKind string) (SyncState, 
 		&cursorKind,
 		&cursorValue,
 		&cursorAt,
+		&backfillNewestAt,
+		&backfillResumeAt,
+		&backfillResumeIDs,
 		&state.CandidateCount,
 		&state.ConversationCount,
 		&state.MessageCount,
@@ -90,6 +101,13 @@ func (a *Archive) SyncState(ctx context.Context, sourceKind string) (SyncState, 
 	state.CursorKind = cursorKind.String
 	state.CursorValue = cursorValue.String
 	state.CursorAt = cursorAt.String
+	state.BackfillNewestAt = backfillNewestAt.String
+	state.BackfillResumeAt = backfillResumeAt.String
+	if backfillResumeIDs.String != "" {
+		if err := json.Unmarshal([]byte(backfillResumeIDs.String), &state.BackfillResumeIDs); err != nil {
+			return SyncState{}, false, fmt.Errorf("decode backfill_resume_ids: %w", err)
+		}
+	}
 	return state, true, nil
 }
 

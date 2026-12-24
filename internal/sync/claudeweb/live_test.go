@@ -1,9 +1,23 @@
 package claudeweb
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
+	"maps"
+	"math/rand"
+	"net/url"
+	"path"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/openclaw/aicrawl/internal/sync/websync"
+	"github.com/openclaw/aicrawl/internal/timefmt"
 )
 
 type fakeFetcher map[string][]byte
@@ -35,6 +49,7 @@ func TestFetchLiveBuildsClaudeDetailArray(t *testing.T) {
 	payload, err := FetchLive(context.Background(), fakeFetcher{
 		"https://claude.ai/api/organizations":                                           []byte(`[{"uuid":"org-1"}]`),
 		"https://claude.ai/api/organizations/org-1/chat_conversations?limit=2&offset=0": []byte(`{"chat_conversations":[{"uuid":"claude-live-1"},{"uuid":"claude-live-2"}]}`),
+		"https://claude.ai/api/organizations/org-1/chat_conversations?limit=2&offset=2": []byte(`{"chat_conversations":[]}`),
 		"https://claude.ai/api/organizations/org-1/chat_conversations/claude-live-1":    []byte(claudeDetail("claude-live-1", "one")),
 		"https://claude.ai/api/organizations/org-1/chat_conversations/claude-live-2":    []byte(claudeDetail("claude-live-2", "two")),
 	}, LiveOptions{MaxConversations: 2, PageSize: 2})
@@ -82,6 +97,7 @@ func TestFetchLiveWithCursorRecordsClaudeProviderWatermark(t *testing.T) {
 			Status: 200,
 			Body:   []byte(`{"chat_conversations":[{"uuid":"claude-live-1","updated_at":"2025-10-09T08:54:20.000000Z"}]}`),
 		},
+		"https://claude.ai/api/organizations/org-1/chat_conversations?limit=1&offset=1": {Status: 200, Body: []byte(`{"chat_conversations":[]}`)},
 		"https://claude.ai/api/organizations/org-1/chat_conversations/claude-live-1": {
 			Status: 200,
 			Body:   []byte(claudeDetail("claude-live-1", "one")),
@@ -158,9 +174,9 @@ func TestFetchLiveSkipsInaccessibleClaudeDetails(t *testing.T) {
 			Status: 403,
 			Body:   []byte(`{"error":"forbidden"}`),
 		},
-		"https://claude.ai/api/organizations/org-1/chat_conversations?limit=1&offset=2": {
+		"https://claude.ai/api/organizations/org-1/chat_conversations?limit=2&offset=2": {
 			Status: 200,
-			Body:   []byte(`{"chat_conversations":[{"uuid":"claude-live-1"},{"uuid":"claude-live-2"}]}`),
+			Body:   []byte(`{"chat_conversations":[]}`),
 		},
 	}, LiveOptions{MaxConversations: 2, PageSize: 2})
 	if err != nil {
@@ -181,7 +197,28 @@ func TestFetchLiveSkipsInaccessibleClaudeDetails(t *testing.T) {
 	}
 }
 
-func TestFetchLivePaginationDoesNotSkipOffsetWhenLimitBelowPageSize(t *testing.T) {
+func TestFetchLiveRepeatedPageLeavesTheCursor(t *testing.T) {
+	// Changes during the run pushed the listed conversations onto the next page.
+	result, err := FetchLiveWithCursor(context.Background(), fakeStatusFetcher{
+		"https://claude.ai/api/organizations":                                           {Status: 200, Body: []byte(`[{"uuid":"org-1"}]`)},
+		"https://claude.ai/api/organizations/org-1/chat_conversations?limit=2&offset=0": {Status: 200, Body: []byte(`{"chat_conversations":[{"uuid":"c1","updated_at":"2025-10-09T08:54:20Z"},{"uuid":"c2","updated_at":"2025-10-09T08:53:20Z"}]}`)},
+		"https://claude.ai/api/organizations/org-1/chat_conversations?limit=2&offset=2": {Status: 200, Body: []byte(`{"chat_conversations":[{"uuid":"c1","updated_at":"2025-10-09T08:54:20Z"},{"uuid":"c2","updated_at":"2025-10-09T08:53:20Z"}]}`)},
+		"https://claude.ai/api/organizations/org-1/chat_conversations/c1":               {Status: 200, Body: []byte(claudeDetail("c1", "text"))},
+		"https://claude.ai/api/organizations/org-1/chat_conversations/c2":               {Status: 200, Body: []byte(claudeDetail("c2", "text"))},
+	}, LiveOptions{MaxConversations: 5, PageSize: 2, CursorAfter: "2025-10-09T08:00:00.000000000Z"})
+	if err != nil {
+		t.Fatalf("FetchLiveWithCursor: %v", err)
+	}
+	if result.FetchedConversations != 2 || result.Cursor.At != "2025-10-09T08:00:00.000000000Z" || result.Cursor.BackfillNewestAt != "" {
+		t.Fatalf("fetched %d with cursor %+v, want two conversations and the old cursor", result.FetchedConversations, result.Cursor)
+	}
+	if len(result.Warnings) != 1 || !strings.Contains(result.Warnings[0], "changed during the run") {
+		t.Fatalf("warnings = %q, want one that asks for another run", result.Warnings)
+	}
+}
+
+func TestFetchLivePaginationReachesItemsPastInaccessibleDetails(t *testing.T) {
+	// Inaccessible details do not count toward the limit, so the run needs all three pages.
 	result, err := FetchLiveWithCursor(context.Background(), fakeStatusFetcher{
 		"https://claude.ai/api/organizations": {Status: 200, Body: []byte(`[{"uuid":"org-1"}]`)},
 		"https://claude.ai/api/organizations/org-1/chat_conversations?limit=3&offset=0": {
@@ -191,23 +228,24 @@ func TestFetchLivePaginationDoesNotSkipOffsetWhenLimitBelowPageSize(t *testing.T
 		"https://claude.ai/api/organizations/org-1/chat_conversations/c0": {Status: 200, Body: []byte(claudeDetail("c0", "zero"))},
 		"https://claude.ai/api/organizations/org-1/chat_conversations/c1": {Status: 200, Body: []byte(claudeDetail("c1", "one"))},
 		"https://claude.ai/api/organizations/org-1/chat_conversations/c2": {Status: 403, Body: []byte(`{}`)},
-		"https://claude.ai/api/organizations/org-1/chat_conversations?limit=2&offset=3": {
+		"https://claude.ai/api/organizations/org-1/chat_conversations?limit=3&offset=3": {
 			Status: 200,
-			Body:   []byte(`{"chat_conversations":[{"uuid":"c3"},{"uuid":"c4"}]}`),
+			Body:   []byte(`{"chat_conversations":[{"uuid":"c3"},{"uuid":"c4"},{"uuid":"c5"}]}`),
 		},
 		"https://claude.ai/api/organizations/org-1/chat_conversations/c3": {Status: 404, Body: []byte(`{}`)},
 		"https://claude.ai/api/organizations/org-1/chat_conversations/c4": {Status: 410, Body: []byte(`{}`)},
-		"https://claude.ai/api/organizations/org-1/chat_conversations?limit=2&offset=5": {
+		"https://claude.ai/api/organizations/org-1/chat_conversations?limit=3&offset=6": {
 			Status: 200,
-			Body:   []byte(`{"chat_conversations":[{"uuid":"c5"}]}`),
+			Body:   []byte(`{"chat_conversations":[{"uuid":"c6"}]}`),
 		},
 		"https://claude.ai/api/organizations/org-1/chat_conversations/c5": {Status: 200, Body: []byte(claudeDetail("c5", "five"))},
+		"https://claude.ai/api/organizations/org-1/chat_conversations/c6": {Status: 200, Body: []byte(claudeDetail("c6", "six"))},
 	}, LiveOptions{MaxConversations: 4, PageSize: 3})
 	if err != nil {
 		t.Fatalf("FetchLiveWithCursor pagination: %v", err)
 	}
-	if result.FetchedConversations != 3 {
-		t.Fatalf("fetched = %d, want 3 (c0, c1, c5)", result.FetchedConversations)
+	if result.FetchedConversations != 4 {
+		t.Fatalf("fetched = %d, want 4 (c0, c1, c5, c6)", result.FetchedConversations)
 	}
 }
 
@@ -228,9 +266,9 @@ func TestFetchLiveCursorDoesNotRegressOrAdvancePastCap(t *testing.T) {
 
 	capped, err := FetchLiveWithCursor(context.Background(), fakeStatusFetcher{
 		"https://claude.ai/api/organizations": {Status: 200, Body: []byte(`[{"uuid":"org-1"}]`)},
-		"https://claude.ai/api/organizations/org-1/chat_conversations?limit=1&offset=0": {
+		"https://claude.ai/api/organizations/org-1/chat_conversations?limit=2&offset=0": {
 			Status: 200,
-			Body:   []byte(`{"chat_conversations":[{"uuid":"c1","updated_at":"2025-10-09T08:54:20.000000Z"},{"uuid":"c2","updated_at":"2025-10-09T11:00:00.000000Z"}]}`),
+			Body:   []byte(`{"chat_conversations":[{"uuid":"c1","updated_at":"2025-10-09T08:54:20.000000Z"},{"uuid":"c2","updated_at":"2025-10-09T08:53:20.000000Z"}]}`),
 		},
 		"https://claude.ai/api/organizations/org-1/chat_conversations/c1": {
 			Status: 200,
@@ -240,8 +278,200 @@ func TestFetchLiveCursorDoesNotRegressOrAdvancePastCap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FetchLiveWithCursor capped: %v", err)
 	}
-	if capped.Cursor.At != "2025-10-09T08:54:20.000000000Z" {
-		t.Fatalf("cursor poisoned by unfetched cap-skipped item: got %q", capped.Cursor.At)
+	want := LiveCursor{Kind: "provider_updated_at", BackfillNewestAt: "2025-10-09T08:54:20.000000000Z", BackfillResumeAt: "2025-10-09T08:53:20.000000000Z", CandidateCount: 1}
+	if !reflect.DeepEqual(capped.Cursor, want) {
+		t.Fatalf("cursor after a capped run = %+v, want %+v", capped.Cursor, want)
+	}
+	if len(capped.Warnings) != 1 || !strings.Contains(capped.Warnings[0], "--max-conversations") {
+		t.Fatalf("warnings = %q, want one that names the limit", capped.Warnings)
+	}
+}
+
+// feed answers list and detail requests the way Claude does, newest update first.
+type feed struct {
+	updated  map[string]int64 // conversation ID to update time
+	stored   map[string]int64 // update time of the version last fetched
+	details  int
+	reverse  bool // order of conversations with the same update time
+	onDetail func(id string)
+}
+
+func (f *feed) Fetch(_ context.Context, requestURL string) (FetchResponse, error) {
+	parsed, err := url.Parse(requestURL)
+	if err != nil {
+		return FetchResponse{}, err
+	}
+	if parsed.Path == "/api/organizations" {
+		return FetchResponse{Status: 200, Body: []byte(`[{"uuid":"org-1"}]`)}, nil
+	}
+	if !strings.HasSuffix(parsed.Path, "/chat_conversations") {
+		id := path.Base(parsed.Path)
+		f.details++
+		if f.onDetail != nil {
+			f.onDetail(id)
+		}
+		f.stored[id] = f.updated[id]
+		return FetchResponse{Status: 200, Body: fmt.Appendf(nil, `{"uuid":%q,"updated_at":%q,"chat_messages":[]}`, id, f.time(id))}, nil
+	}
+	ids := slices.SortedFunc(maps.Keys(f.updated), func(a, b string) int {
+		if f.reverse && f.updated[a] == f.updated[b] {
+			return cmp.Compare(b, a)
+		}
+		return cmp.Or(cmp.Compare(f.updated[b], f.updated[a]), cmp.Compare(a, b))
+	})
+	offset, _ := strconv.Atoi(parsed.Query().Get("offset"))
+	limit, _ := strconv.Atoi(parsed.Query().Get("limit"))
+	var items []string
+	for _, id := range ids[min(offset, len(ids)):min(offset+limit, len(ids))] {
+		items = append(items, fmt.Sprintf(`{"uuid":%q,"updated_at":%q}`, id, f.time(id)))
+	}
+	return FetchResponse{Status: 200, Body: []byte(`{"chat_conversations":[` + strings.Join(items, ",") + `]}`)}, nil
+}
+
+func (f *feed) time(id string) string { return time.Unix(f.updated[id], 0).UTC().Format(time.RFC3339) }
+
+func TestFetchLiveCappedRunsNeverSkipAConversation(t *testing.T) {
+	for seed := int64(1); seed <= 300; seed++ {
+		rng := rand.New(rand.NewSource(seed))
+		clock := int64(1760000000)
+		f := &feed{updated: map[string]int64{}, stored: map[string]int64{}}
+		touch := func(ids ...string) {
+			clock++
+			for _, id := range ids {
+				f.updated[id] = clock
+			}
+		}
+		// change adds or updates conversations. Those changed together share one update time.
+		change := func() {
+			ids := make([]string, 1+max(0, rng.Intn(12)-6))
+			for i := range ids {
+				ids[i] = fmt.Sprintf("c%d", rng.Intn(len(f.updated)+3))
+			}
+			touch(ids...)
+		}
+		remove := func() {
+			ids := slices.Sorted(maps.Keys(f.updated))
+			id := ids[rng.Intn(len(ids))]
+			delete(f.updated, id)
+			delete(f.stored, id)
+		}
+		change()
+		limit := 1 + rng.Intn(4)
+		var cursor LiveCursor
+		run := func() LiveResult {
+			f.details, f.reverse = 0, rng.Intn(2) == 0
+			result, err := FetchLiveWithCursor(context.Background(), f, LiveOptions{
+				MaxConversations:  limit,
+				PageSize:          3 + rng.Intn(4),
+				CursorAfter:       cursor.At,
+				BackfillNewestAt:  cursor.BackfillNewestAt,
+				BackfillResumeAt:  cursor.BackfillResumeAt,
+				BackfillResumeIDs: cursor.BackfillResumeIDs,
+			})
+			if err != nil {
+				t.Fatalf("seed %d: %v", seed, err)
+			}
+			if f.details > limit {
+				t.Fatalf("seed %d: fetched %d details with a limit of %d", seed, f.details, limit)
+			}
+			cursor = result.Cursor
+			progress := websync.Progress{CursorAt: cursor.At, BackfillNewestAt: cursor.BackfillNewestAt, BackfillResumeAt: cursor.BackfillResumeAt, BackfillResumeIDs: cursor.BackfillResumeIDs}
+			for id, updated := range f.updated {
+				item := websync.Item{ID: id, UpdatedAt: timefmt.FormatUTC(time.Unix(updated, 0))}
+				if (progress.Reached(item) || progress.Fetched(item)) && f.stored[id] != updated {
+					t.Fatalf("seed %d: %+v covers %+v, which was never fetched", seed, progress, item)
+				}
+			}
+			return result
+		}
+		for range 15 {
+			switch rng.Intn(6) {
+			case 0, 1, 2:
+				change()
+				continue
+			case 3:
+				if len(f.updated) > 1 {
+					remove()
+				}
+				continue
+			}
+			f.onDetail = nil
+			if rng.Intn(2) == 0 {
+				// Something else changes during the run, then the conversation being fetched does.
+				f.onDetail = func(id string) {
+					f.onDetail = nil
+					change()
+					touch(id)
+				}
+			}
+			run()
+		}
+		f.onDetail = nil
+		runs := 0
+		for result := run(); !result.NoChanges || len(result.Warnings) > 0; result = run() {
+			if runs++; runs > len(f.updated) {
+				t.Fatalf("seed %d: still fetching after %d runs with a limit of %d", seed, runs, limit)
+			}
+		}
+		if !maps.Equal(f.stored, f.updated) {
+			t.Fatalf("seed %d: stored %v, want %v", seed, f.stored, f.updated)
+		}
+	}
+}
+
+func TestFetchLiveFinishesWhenTheRestIsGone(t *testing.T) {
+	// The first run stopped at its limit after c1. What it left has been deleted since.
+	result, err := FetchLiveWithCursor(context.Background(), fakeStatusFetcher{
+		"https://claude.ai/api/organizations":                                           {Status: 200, Body: []byte(`[{"uuid":"org-1"}]`)},
+		"https://claude.ai/api/organizations/org-1/chat_conversations?limit=2&offset=0": {Status: 200, Body: []byte(`{"chat_conversations":[{"uuid":"c1","updated_at":"2025-10-09T08:54:20Z"}]}`)},
+	}, LiveOptions{MaxConversations: 1, PageSize: 2, BackfillNewestAt: "2025-10-09T08:54:20.000000000Z", BackfillResumeAt: "2025-10-09T08:53:20.000000000Z"})
+	if err != nil {
+		t.Fatalf("FetchLiveWithCursor: %v", err)
+	}
+	want := LiveCursor{Kind: "provider_updated_at", Value: "2025-10-09T08:54:20.000000000Z", At: "2025-10-09T08:54:20.000000000Z", CandidateCount: 1}
+	if !result.NoChanges || !reflect.DeepEqual(result.Cursor, want) || len(result.Warnings) != 0 {
+		t.Fatalf("result = %+v, want no changes and the cursor at c1", result)
+	}
+}
+
+func TestFetchLiveCappedRunsWithoutListTimesReachEveryConversation(t *testing.T) {
+	fetcher := fakeStatusFetcher{
+		"https://claude.ai/api/organizations":                                           {Status: 200, Body: []byte(`[{"uuid":"org-1"}]`)},
+		"https://claude.ai/api/organizations/org-1/chat_conversations?limit=5&offset=0": {Status: 200, Body: []byte(`{"chat_conversations":[{"uuid":"c1"},{"uuid":"c2"},{"uuid":"c3"}]}`)},
+		"https://claude.ai/api/organizations/org-1/chat_conversations/c1":               {Status: 200, Body: []byte(`{"uuid":"c1","updated_at":"2025-10-09T11:00:00Z","chat_messages":[]}`)},
+		"https://claude.ai/api/organizations/org-1/chat_conversations/c2":               {Status: 200, Body: []byte(`{"uuid":"c2","updated_at":"2025-10-09T11:00:00Z","chat_messages":[]}`)},
+		"https://claude.ai/api/organizations/org-1/chat_conversations/c3":               {Status: 200, Body: []byte(`{"uuid":"c3","updated_at":"2025-10-09T11:00:00Z","chat_messages":[]}`)},
+	}
+	for _, cursorAt := range []string{"", "2025-10-09T08:00:00.000000000Z"} {
+		cursor := LiveCursor{At: cursorAt}
+		for run, id := range []string{"c1", "c2", "c3"} {
+			result, err := FetchLiveWithCursor(context.Background(), fetcher, LiveOptions{
+				MaxConversations:  1,
+				PageSize:          5,
+				CursorAfter:       cursor.At,
+				BackfillNewestAt:  cursor.BackfillNewestAt,
+				BackfillResumeAt:  cursor.BackfillResumeAt,
+				BackfillResumeIDs: cursor.BackfillResumeIDs,
+			})
+			if err != nil {
+				t.Fatalf("run %d: %v", run+1, err)
+			}
+			if result.FetchedConversations != 1 || !strings.Contains(string(result.Payload), `"`+id+`"`) {
+				t.Fatalf("run %d fetched %s, want %s", run+1, result.Payload, id)
+			}
+			if warned := len(result.Warnings) > 0; warned != (run < 2) {
+				t.Fatalf("run %d warnings = %q", run+1, result.Warnings)
+			}
+			if result.Cursor.Kind != "provider_updated_at" {
+				t.Fatalf("run %d cursor = %+v, want one that is stored", run+1, result.Cursor)
+			}
+			cursor = result.Cursor
+		}
+		// The time in the details must not move the cursor.
+		want := LiveCursor{Kind: "provider_updated_at", Value: cursorAt, At: cursorAt, CandidateCount: 3}
+		if !reflect.DeepEqual(cursor, want) {
+			t.Fatalf("cursor = %+v, want %+v", cursor, want)
+		}
 	}
 }
 

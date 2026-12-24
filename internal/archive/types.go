@@ -85,24 +85,30 @@ type Counts struct {
 }
 
 type SyncState struct {
-	SourceKind        string `json:"source_kind"`
-	LastImportID      string `json:"last_import_id,omitempty"`
-	LastImportAt      string `json:"last_import_at,omitempty"`
-	LastCheckedAt     string `json:"last_checked_at,omitempty"`
-	CursorKind        string `json:"cursor_kind,omitempty"`
-	CursorValue       string `json:"cursor_value,omitempty"`
-	CursorAt          string `json:"cursor_at,omitempty"`
-	CandidateCount    int64  `json:"candidate_count,omitempty"`
-	ConversationCount int64  `json:"conversation_count"`
-	MessageCount      int64  `json:"message_count"`
-	UpdatedAt         string `json:"updated_at"`
+	SourceKind        string   `json:"source_kind"`
+	LastImportID      string   `json:"last_import_id,omitempty"`
+	LastImportAt      string   `json:"last_import_at,omitempty"`
+	LastCheckedAt     string   `json:"last_checked_at,omitempty"`
+	CursorKind        string   `json:"cursor_kind,omitempty"`
+	CursorValue       string   `json:"cursor_value,omitempty"`
+	CursorAt          string   `json:"cursor_at,omitempty"`
+	BackfillNewestAt  string   `json:"backfill_newest_at,omitempty"`
+	BackfillResumeAt  string   `json:"backfill_resume_at,omitempty"`
+	BackfillResumeIDs []string `json:"backfill_resume_ids,omitempty"`
+	CandidateCount    int64    `json:"candidate_count,omitempty"`
+	ConversationCount int64    `json:"conversation_count"`
+	MessageCount      int64    `json:"message_count"`
+	UpdatedAt         string   `json:"updated_at"`
 }
 
 type SyncCursor struct {
-	Kind           string
-	Value          string
-	At             string
-	CandidateCount int64
+	Kind              string
+	Value             string
+	At                string
+	BackfillNewestAt  string
+	BackfillResumeAt  string
+	BackfillResumeIDs []string
+	CandidateCount    int64
 }
 
 type ConversationSyncStatus struct {

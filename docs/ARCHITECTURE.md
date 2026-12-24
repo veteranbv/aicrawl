@@ -57,7 +57,7 @@ flowchart LR
   Detect --> Parser["internal/ingest provider parser"]
   Parser --> Canonical["Canonical conversations, messages, edges, attachments"]
   Canonical --> Archive["internal/archive import transaction"]
-  Archive --> SQLite["SQLite schema v3"]
+  Archive --> SQLite["SQLite schema v4"]
   SQLite --> FTS["messages_fts"]
 ```
 
@@ -85,7 +85,7 @@ flowchart LR
 
 `aicrawl sync web` is the browser-profile lane. It validates the intended auth boundary and reports whether a ChatGPT or Claude capture still exposes recognizable conversation list/detail calls. With `--cdp-url`, it attaches to an already running browser, finds or opens a provider page, and runs same-origin list/detail `fetch()` calls from page context. With `--profile`, it launches Chrome/Chromium/Microsoft Edge against a dedicated user-data directory, binds CDP to `127.0.0.1`, opens the provider page, and either reports `login_required` for a new profile or runs the same live fetch path for an existing profile. With `--chatgpt-app-cache`, ChatGPT sync scans native macOS app `conversations-v3-*/*.data` filenames for conversation IDs and fetches those exact details through the same attached browser page; the opaque `.data` bodies are not read. With `--source`, it imports captured conversation detail payloads under `chatgpt_web` or `claude_web`.
 
-Live CDP fetches do not copy cookies, bearer tokens, session headers, or browser storage into config. The fetched detail batch is written to a private temporary cache file, imported through the same source-hash/idempotency path as captured payload files, then removed. When provider list/detail payloads include update timestamps, live sync stores a `provider_updated_at` cursor in `sync_state`; later runs pass that watermark into the provider adapter, skip older list candidates, and return a successful no-change result without detail fetches or archive writes.
+Live CDP fetches do not copy cookies, bearer tokens, session headers, or browser storage into config. The fetched detail batch is written to a private temporary cache file, imported through the same source-hash/idempotency path as captured payload files, then removed. When provider list payloads include update timestamps, live sync stores a `provider_updated_at` cursor in `sync_state`; later runs pass that watermark into the provider adapter, skip older list candidates, and return a successful no-change result without detail fetches or archive writes. The list is newest first, so a run that stops at `--max-conversations` leaves older conversations behind. It keeps the cursor and stores which part it fetched; the next run fetches anything newer, skips that part, and continues below it. The cursor moves when a run reaches the old cursor or the end of the list.
 
 Live list and organization calls must return successful provider responses. Individual conversation detail calls that return 403, 404, or 410 are skipped so deleted, archived, or inaccessible conversations do not block importing the rest of the batch. Those skipped detail observations are recorded in `conversation_sync_status` as `inaccessible`; successful imported conversations are recorded as `seen`. Neither path triggers destructive archive deletion.
 

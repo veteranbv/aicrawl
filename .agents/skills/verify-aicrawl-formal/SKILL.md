@@ -17,7 +17,8 @@ TLA+ specifications under `formal/tla/`, or any edit to the specs themselves.
 The models guard stateful multi-step boundaries where unit tests rarely explore
 every interleaving: paginated offset advancement across inaccessible details,
 monotonic `provider_updated_at` cursor carryover across normal, seeded, and
-captured-source runs, single-transaction SQLite commit atomicity, temp-file
+captured-source runs, runs that stop at `--max-conversations` and continue
+later, single-transaction SQLite commit atomicity, temp-file
 cleanup on rollback, child browser process reaping vs. kill races, first-run
 login boundaries, and CDP origin allowlist enforcement.
 
@@ -28,7 +29,7 @@ under a second, both locally via `formal/tla/run_tlc.py` and in
 
 ## Sync Policy
 
-Both specs declare explicit `\* @covers: <repo-relative-path>` headers and
+The specs declare explicit `\* @covers: <repo-relative-path>` headers and
 inline `\* <repo-relative-path>:<line>` action anchors. They omit
 `\* @sync-commit:` so `formal/tla/check_spec_drift.py` tracks each spec's git
 last-modified commit automatically on `main` (and uses `--pr-base` on pull
@@ -40,8 +41,8 @@ requests).
 
 - **Promise:** Bounded live web sync advances pagination offsets contiguously
   without skipping items, keeps `provider_updated_at` cursors monotonic across
-  normal, seeded, and captured-source runs, never advances the watermark using
-  an unfetched item skipped by `maxConversations`, commits conversations,
+  normal, seeded, and captured-source runs, never counts a conversation left by
+  `--max-conversations` as fetched and reaches all of them in later runs, commits conversations,
   cursor, and inaccessible status rows in one atomic SQLite transaction, and
   deletes private temp batch files on every handled exit.
 - **Harm if broken:** Silently skipped conversations, rewound or clobbered sync
@@ -50,7 +51,8 @@ requests).
 
 | Spec | Covered Files | Invariants | Explicit Bounds |
 | :--- | :--- | :--- | :--- |
-| `WebSyncCursorLifecycle.tla` / `.cfg` | `internal/app/app.go`, `internal/archive/write.go`, `internal/sync/chatgptweb/live.go`, `internal/sync/claudeweb/live.go` | `TypeOK`, `NoSkippedPageItem`, `CursorMonotonic`, `NoCursorPastUnfetched`, `AtomicSyncConsistency`, `NoLeakedTempFileOnHandledExit` | `PageSize = 2`, `MaxConversations = 3`, `FeedLen = 4`, `MaxRuns = 2`, timestamps in `0..2` |
+| `WebSyncCursorLifecycle.tla` / `.cfg` | `internal/app/app.go`, `internal/archive/write.go`, `internal/sync/chatgptweb/live.go`, `internal/sync/claudeweb/live.go` | `TypeOK`, `NoSkippedPageItem`, `CursorMonotonic`, `NoCursorPastUnfetched`, `CappedRunKeepsCursor`, `AtomicSyncConsistency`, `NoLeakedTempFileOnHandledExit` | `PageSize = 2`, `MaxConversations = 3`, `FeedLen = 4`, `MaxRuns = 2`, timestamps in `0..2` |
+| `WebSyncBackfillLifecycle.tla` / `.cfg` | `internal/sync/websync/progress.go`, `internal/sync/chatgptweb/live.go`, `internal/sync/claudeweb/live.go` | `TypeOK`, `NothingCoveredIsUnfetched`, `FinishedRunCoversTheList`, `EverythingIsFetchedInTheEnd` | 3 conversations, `Limit = 1`, `MaxTime = 2` |
 
 ### Browser Profile Launch and CDP Session Lifecycle
 
@@ -77,6 +79,9 @@ requests).
 - **OS PID reuse after successful launch:** `BrowserLaunchCDPLifecycle.tla`
   models process reaping during `LaunchProfile` startup and failure paths; it
   excludes manual `LaunchResult.Stop()` calls long after a successful launch.
+- **Changes between list pages:** `WebSyncBackfillLifecycle.tla` reads the list
+  in one step. `TestFetchLiveCappedRunsNeverSkipAConversation` changes
+  conversations while the Go code reads the pages.
 - **Browser internals and external provider APIs:** Cookies, TLS transport,
   page JavaScript execution, and provider-side list ordering are outside the
   model boundary.

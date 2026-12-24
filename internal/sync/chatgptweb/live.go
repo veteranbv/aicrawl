@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/openclaw/aicrawl/internal/sync/websync"
 	"github.com/openclaw/aicrawl/internal/timefmt"
 )
 
@@ -34,6 +35,9 @@ type LiveOptions struct {
 	MaxConversations    int
 	PageSize            int
 	CursorAfter         string
+	BackfillNewestAt    string
+	BackfillResumeAt    string
+	BackfillResumeIDs   []string
 	SeedConversationIDs []string
 }
 
@@ -43,10 +47,13 @@ type LiveInspection struct {
 }
 
 type LiveCursor struct {
-	Kind           string
-	Value          string
-	At             string
-	CandidateCount int64
+	Kind              string
+	Value             string
+	At                string
+	BackfillNewestAt  string
+	BackfillResumeAt  string
+	BackfillResumeIDs []string
+	CandidateCount    int64
 }
 
 type SkippedDetail struct {
@@ -62,6 +69,27 @@ type LiveResult struct {
 	NoChanges              bool
 	Warnings               []string
 	SkippedDetails         []SkippedDetail
+}
+
+func (o LiveOptions) progress() websync.Progress {
+	return websync.Progress{CursorAt: o.CursorAfter, BackfillNewestAt: o.BackfillNewestAt, BackfillResumeAt: o.BackfillResumeAt, BackfillResumeIDs: o.BackfillResumeIDs}
+}
+
+// cursor is what the archive has to store after a run. It is empty only when there is nothing to
+// store and nothing to clear.
+func (o LiveOptions) cursor(progress websync.Progress, candidates int) LiveCursor {
+	if !progress.Started() && !o.progress().Started() {
+		return LiveCursor{}
+	}
+	return LiveCursor{
+		Kind:              "provider_updated_at",
+		Value:             progress.CursorAt,
+		At:                progress.CursorAt,
+		BackfillNewestAt:  progress.BackfillNewestAt,
+		BackfillResumeAt:  progress.BackfillResumeAt,
+		BackfillResumeIDs: progress.BackfillResumeIDs,
+		CandidateCount:    int64(candidates),
+	}
 }
 
 func InspectLive(ctx context.Context, fetcher Fetcher, opts LiveOptions) (LiveInspection, error) {
@@ -128,16 +156,19 @@ func FetchLiveWithCursor(ctx context.Context, fetcher Fetcher, opts LiveOptions)
 	}
 	maxConversations := bounded(opts.MaxConversations, defaultMaxConversations, 1, 1000)
 	if len(opts.SeedConversationIDs) > 0 {
-		return fetchSeededDetails(ctx, fetcher, limitedUniqueIDs(opts.SeedConversationIDs, maxConversations), opts.CursorAfter)
+		return fetchSeededDetails(ctx, fetcher, limitedUniqueIDs(opts.SeedConversationIDs, maxConversations), opts)
 	}
 	pageSize := bounded(opts.PageSize, defaultPageSize, 1, 100)
 	var conversations []json.RawMessage
 	seen := map[string]bool{}
 	result := LiveResult{}
-	maxObservedAt := opts.CursorAfter
-	for offset := 0; len(conversations) < maxConversations; {
-		limit := min(pageSize, maxConversations-len(conversations))
-		listURL := fmt.Sprintf("%s/backend-api/conversations?offset=%d&limit=%d&order=updated", chatGPTOrigin, offset, limit)
+	progress := opts.progress()
+	var fetched, left []websync.Item
+	newestAtStart, moved := "", false
+	// Ask for whole pages even when the limit is smaller. The run has to see whether anything is
+	// left past its limit.
+	for offset := 0; len(left) == 0; offset += pageSize {
+		listURL := fmt.Sprintf("%s/backend-api/conversations?offset=%d&limit=%d&order=updated", chatGPTOrigin, offset, pageSize)
 		listResp, err := fetcher.Fetch(ctx, listURL)
 		if err != nil {
 			return LiveResult{}, fmt.Errorf("fetch ChatGPT conversation list: %w", err)
@@ -152,21 +183,32 @@ func FetchLiveWithCursor(ctx context.Context, fetcher Fetcher, opts LiveOptions)
 		if len(items) == 0 {
 			break
 		}
+		if offset == 0 {
+			newestAtStart = websync.Newest(items)
+		}
 		stopAfterPage := false
 		newCandidates := 0
 		for _, item := range items {
-			if item.ID == "" || seen[item.ID] || len(conversations) >= maxConversations {
+			if item.ID == "" || seen[item.ID] {
 				continue
 			}
 			seen[item.ID] = true
 			newCandidates++
-			result.CandidateConversations++
-			if item.UpdatedAt != "" && item.UpdatedAt > maxObservedAt {
-				maxObservedAt = item.UpdatedAt
-			}
-			if opts.CursorAfter != "" && item.UpdatedAt != "" && item.UpdatedAt <= opts.CursorAfter {
-				stopAfterPage = true
+			reached := progress.Reached(item)
+			skip := reached || progress.Fetched(item)
+			if !skip && len(conversations) >= maxConversations {
+				left = append(left, item)
 				continue
+			}
+			result.CandidateConversations++
+			stopAfterPage = stopAfterPage || reached
+			if skip {
+				continue
+			}
+			// Conversations can change during the run. A time from after its start, in a later page or
+			// in a detail, must not count: it would cover others that changed and were not listed.
+			if item.UpdatedAt <= newestAtStart {
+				fetched = append(fetched, item)
 			}
 			detailURL := chatGPTOrigin + "/backend-api/conversation/" + url.PathEscape(item.ID)
 			detailResp, err := fetcher.Fetch(ctx, detailURL)
@@ -184,29 +226,32 @@ func FetchLiveWithCursor(ctx context.Context, fetcher Fetcher, opts LiveOptions)
 			if err != nil {
 				return LiveResult{}, fmt.Errorf("parse ChatGPT conversation detail: %w", err)
 			}
-			if detailAt := conversationTimestamp(raw, []string{"update_time", "updated_at", "create_time", "created_at"}); detailAt != "" && detailAt > maxObservedAt {
-				maxObservedAt = detailAt
-			}
 			conversations = append(conversations, raw)
 		}
-		if stopAfterPage || newCandidates == 0 || len(items) < limit {
+		if stopAfterPage || len(items) < pageSize {
 			break
 		}
-		offset += limit
-	}
-	if maxObservedAt != "" {
-		result.Cursor = LiveCursor{
-			Kind:           "provider_updated_at",
-			Value:          maxObservedAt,
-			At:             maxObservedAt,
-			CandidateCount: int64(result.CandidateConversations),
+		if newCandidates == 0 {
+			// Enough changed during the run to push listed conversations onto this page. That
+			// says nothing about the ones after it.
+			moved = true
+			break
 		}
 	}
+	if moved {
+		result.Warnings = append(result.Warnings, "the ChatGPT conversation list changed during the run; run sync again to check the rest")
+	} else if len(left) > 0 {
+		progress = progress.Stop(fetched, left)
+		result.Warnings = append(result.Warnings, "stopped at the --max-conversations limit with more ChatGPT conversations to fetch; run sync again to continue, or raise the limit")
+	} else {
+		progress = progress.Finish(fetched)
+	}
+	result.Cursor = opts.cursor(progress, result.CandidateConversations)
 	if len(result.SkippedDetails) > 0 {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("skipped %d inaccessible ChatGPT conversation details", len(result.SkippedDetails)))
 	}
 	if len(conversations) == 0 {
-		if opts.CursorAfter != "" || len(result.SkippedDetails) > 0 {
+		if opts.progress().Started() || len(result.SkippedDetails) > 0 {
 			result.NoChanges = true
 			return result, nil
 		}
@@ -217,10 +262,11 @@ func FetchLiveWithCursor(ctx context.Context, fetcher Fetcher, opts LiveOptions)
 	return result, nil
 }
 
-func fetchSeededDetails(ctx context.Context, fetcher Fetcher, ids []string, cursorAfter string) (LiveResult, error) {
-	result := LiveResult{CandidateConversations: len(ids)}
+// fetchSeededDetails fetches the given IDs and leaves the progress alone. The IDs come from the app
+// cache, so other conversations of the same age may never have been listed.
+func fetchSeededDetails(ctx context.Context, fetcher Fetcher, ids []string, opts LiveOptions) (LiveResult, error) {
+	result := LiveResult{CandidateConversations: len(ids), Cursor: opts.cursor(opts.progress(), len(ids))}
 	var conversations []json.RawMessage
-	maxObservedAt := cursorAfter
 	for _, id := range ids {
 		detailURL := chatGPTOrigin + "/backend-api/conversation/" + url.PathEscape(id)
 		detailResp, err := fetcher.Fetch(ctx, detailURL)
@@ -238,18 +284,7 @@ func fetchSeededDetails(ctx context.Context, fetcher Fetcher, ids []string, curs
 		if err != nil {
 			return LiveResult{}, fmt.Errorf("parse ChatGPT conversation detail: %w", err)
 		}
-		if detailAt := conversationTimestamp(raw, []string{"update_time", "updated_at", "create_time", "created_at"}); detailAt != "" && detailAt > maxObservedAt {
-			maxObservedAt = detailAt
-		}
 		conversations = append(conversations, raw)
-	}
-	if maxObservedAt != "" {
-		result.Cursor = LiveCursor{
-			Kind:           "provider_updated_at",
-			Value:          maxObservedAt,
-			At:             maxObservedAt,
-			CandidateCount: int64(result.CandidateConversations),
-		}
 	}
 	if len(result.SkippedDetails) > 0 {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("skipped %d inaccessible ChatGPT conversation details", len(result.SkippedDetails)))
@@ -305,24 +340,19 @@ func extractConversationIDs(data []byte, arrayKeys ...string) ([]string, error) 
 	return ids, nil
 }
 
-type conversationListItem struct {
-	ID        string
-	UpdatedAt string
-}
-
-func extractConversationItems(data []byte, timestampKeys []string, arrayKeys ...string) ([]conversationListItem, error) {
+func extractConversationItems(data []byte, timestampKeys []string, arrayKeys ...string) ([]websync.Item, error) {
 	var payload any
 	if err := json.Unmarshal(data, &payload); err != nil {
 		return nil, err
 	}
 	rawItems := extractArray(payload, arrayKeys...)
-	items := make([]conversationListItem, 0, len(rawItems))
+	items := make([]websync.Item, 0, len(rawItems))
 	for _, raw := range rawItems {
 		var object map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &object); err != nil {
 			continue
 		}
-		item := conversationListItem{UpdatedAt: timestampField(object, timestampKeys)}
+		item := websync.Item{UpdatedAt: timestampField(object, timestampKeys)}
 		for _, key := range []string{"id", "uuid", "conversation_id"} {
 			if id := stringField(object, key); id != "" {
 				item.ID = id
@@ -334,14 +364,6 @@ func extractConversationItems(data []byte, timestampKeys []string, arrayKeys ...
 		}
 	}
 	return items, nil
-}
-
-func conversationTimestamp(raw json.RawMessage, keys []string) string {
-	var object map[string]json.RawMessage
-	if json.Unmarshal(raw, &object) != nil {
-		return ""
-	}
-	return timestampField(object, keys)
 }
 
 func timestampField(object map[string]json.RawMessage, keys []string) string {

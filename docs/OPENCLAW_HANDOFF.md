@@ -71,7 +71,7 @@ Future work should stay out of v0.1 unless separately approved:
 
 - unattended provider login for ChatGPT/Claude sync;
 - richer attachment extraction;
-- schema migrations beyond v3;
+- schema migrations beyond v4;
 - packaged releases;
 - backup/restore;
 - TUI;

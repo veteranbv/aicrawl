@@ -948,12 +948,8 @@ func syncWebLive(ctx context.Context, ar *archive.Archive, rt runtime, provider 
 	if err != nil {
 		return archive.ImportStats{}, err
 	}
-	cursorAfter := ""
-	if ok && state.CursorKind == "provider_updated_at" {
-		cursorAfter = state.CursorAt
-		if cursorAfter == "" {
-			cursorAfter = state.CursorValue
-		}
+	if !ok || state.CursorKind != "provider_updated_at" {
+		state = archive.SyncState{}
 	}
 	cdpSession, err := cdp.Open(ctx, cdp.Options{
 		Endpoint:       session.CDPURL,
@@ -971,22 +967,35 @@ func syncWebLive(ctx context.Context, ar *archive.Archive, rt runtime, provider 
 	var syncStatuses []archive.ConversationSyncStatus
 	switch provider {
 	case chatgptweb.Provider:
-		result, fetchErr := chatgptweb.FetchLiveWithCursor(ctx, chatGPTCDPFetcher{session: cdpSession}, chatgptweb.LiveOptions{MaxConversations: maxConversations, CursorAfter: cursorAfter, SeedConversationIDs: chatGPTAppIDs})
+		result, fetchErr := chatgptweb.FetchLiveWithCursor(ctx, chatGPTCDPFetcher{session: cdpSession}, chatgptweb.LiveOptions{
+			MaxConversations:    maxConversations,
+			CursorAfter:         state.CursorAt,
+			BackfillNewestAt:    state.BackfillNewestAt,
+			BackfillResumeAt:    state.BackfillResumeAt,
+			BackfillResumeIDs:   state.BackfillResumeIDs,
+			SeedConversationIDs: chatGPTAppIDs,
+		})
 		err = fetchErr
 		payload = result.Payload
 		warnings = append(warnings, result.Warnings...)
 		noChanges = result.NoChanges
-		cursor = archive.SyncCursor{Kind: result.Cursor.Kind, Value: result.Cursor.Value, At: result.Cursor.At, CandidateCount: result.Cursor.CandidateCount}
+		cursor = archive.SyncCursor(result.Cursor)
 		for _, skipped := range result.SkippedDetails {
 			syncStatuses = append(syncStatuses, webConversationStatus(spec.SourceKind, provider, skipped.ID, "inaccessible", skipped.Status))
 		}
 	case claudeweb.Provider:
-		result, fetchErr := claudeweb.FetchLiveWithCursor(ctx, claudeCDPFetcher{session: cdpSession}, claudeweb.LiveOptions{MaxConversations: maxConversations, CursorAfter: cursorAfter})
+		result, fetchErr := claudeweb.FetchLiveWithCursor(ctx, claudeCDPFetcher{session: cdpSession}, claudeweb.LiveOptions{
+			MaxConversations:  maxConversations,
+			CursorAfter:       state.CursorAt,
+			BackfillNewestAt:  state.BackfillNewestAt,
+			BackfillResumeAt:  state.BackfillResumeAt,
+			BackfillResumeIDs: state.BackfillResumeIDs,
+		})
 		err = fetchErr
 		payload = result.Payload
 		warnings = append(warnings, result.Warnings...)
 		noChanges = result.NoChanges
-		cursor = archive.SyncCursor{Kind: result.Cursor.Kind, Value: result.Cursor.Value, At: result.Cursor.At, CandidateCount: result.Cursor.CandidateCount}
+		cursor = archive.SyncCursor(result.Cursor)
 		for _, skipped := range result.SkippedDetails {
 			syncStatuses = append(syncStatuses, webConversationStatus(spec.SourceKind, provider, skipped.ID, "inaccessible", skipped.Status))
 		}
@@ -997,9 +1006,6 @@ func syncWebLive(ctx context.Context, ar *archive.Archive, rt runtime, provider 
 		return archive.ImportStats{}, err
 	}
 	if noChanges {
-		if cursor.Kind == "" && cursorAfter != "" {
-			cursor = archive.SyncCursor{Kind: "provider_updated_at", Value: cursorAfter, At: cursorAfter}
-		}
 		if err := ar.RecordWebSyncNoChanges(ctx, spec.SourceKind, cursor, syncStatuses); err != nil {
 			return archive.ImportStats{}, err
 		}

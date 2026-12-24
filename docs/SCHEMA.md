@@ -1,6 +1,6 @@
 # Schema
 
-`aicrawl` uses SQLite schema version 3. Migrations are managed with `PRAGMA user_version`; binaries fail fast when a database has a newer schema version than they support.
+`aicrawl` uses SQLite schema version 4. Migrations are managed with `PRAGMA user_version`; binaries fail fast when a database has a newer schema version than they support.
 
 ## Migration Contract
 
@@ -9,6 +9,7 @@
 - Migration v1 creates the initial v0.1 tables and indexes.
 - Migration v2 adds durable sync cursor columns to `sync_state` and backfills `last_checked_at` from existing import freshness.
 - Migration v3 adds `conversation_sync_status` for non-destructive live web detail state such as inaccessible conversations.
+- Migration v4 adds the backfill columns to `sync_state` and clears existing `provider_updated_at` cursors once. Older versions moved the cursor past conversations that `--max-conversations` or an app cache sync had left out, so the next live syncs go through the whole list again. Archived rows are kept.
 - Read-write opens run migrations.
 - Read-only opens verify that the database is not newer than the binary.
 - Stored timestamps use fixed-width UTC text with nanosecond precision so SQLite text ordering matches chronological ordering.
@@ -157,7 +158,8 @@ Important columns:
 - `last_import_id` and `last_import_at`: most recent import that wrote or confirmed rows for this source kind.
 - `last_checked_at`: most recent import or sync check, including no-change live web syncs.
 - `conversation_count` and `message_count`: counts from the last import batch for this source kind.
-- `cursor_kind`, `cursor_value`, and `cursor_at`: durable cursor metadata. File and captured-payload imports record `source_hash`; live web syncs record `provider_updated_at` when provider list/detail payloads expose update timestamps.
+- `cursor_kind`, `cursor_value`, and `cursor_at`: durable cursor metadata. File and captured-payload imports record `source_hash`; live web syncs record `provider_updated_at` when provider list payloads expose update timestamps.
+- `backfill_newest_at`, `backfill_resume_at`, and `backfill_resume_ids`: set while live web syncs that stopped at `--max-conversations` have older conversations left. Conversations updated after `backfill_resume_at` and up to `backfill_newest_at` are fetched. `backfill_resume_ids` is a JSON array of the fetched conversations updated at exactly `backfill_resume_at`. All three are cleared when a sync reaches the cursor or the end of the list, and the cursor then moves to the newest update.
 - `last_candidate_count`: count of list candidates observed during the last cursor-aware live web check when available.
 
 ### `conversation_sync_status`
