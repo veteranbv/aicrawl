@@ -923,18 +923,14 @@ func contractWriteError(state string) error {
 }
 
 func syncWebSource(ctx context.Context, ar *archive.Archive, path, provider string) (archive.ImportStats, error) {
-	return syncWebSourceWithSync(ctx, ar, path, provider, archive.SyncCursor{}, nil)
-}
-
-func syncWebSourceWithSync(ctx context.Context, ar *archive.Archive, path, provider string, cursor archive.SyncCursor, statuses []archive.ConversationSyncStatus) (archive.ImportStats, error) {
 	switch provider {
 	case chatgptweb.Provider:
-		return ar.ImportStreamWithSync(ctx, path, chatgptweb.Provider, chatgptweb.SourceKind, cursor, statuses, func(emit archive.ConversationEmitter) error {
+		return ar.ImportStream(ctx, path, chatgptweb.Provider, chatgptweb.SourceKind, func(emit archive.ConversationEmitter) error {
 			_, err := chatgptweb.StreamFile(path, emit)
 			return err
 		})
 	case claudeweb.Provider:
-		return ar.ImportStreamWithSync(ctx, path, claudeweb.Provider, claudeweb.SourceKind, cursor, statuses, func(emit archive.ConversationEmitter) error {
+		return ar.ImportStream(ctx, path, claudeweb.Provider, claudeweb.SourceKind, func(emit archive.ConversationEmitter) error {
 			_, err := claudeweb.StreamFile(path, emit)
 			return err
 		})
@@ -947,6 +943,10 @@ func syncWebLive(ctx context.Context, ar *archive.Archive, rt runtime, provider 
 	spec, err := browser.Provider(provider)
 	if err != nil {
 		return archive.ImportStats{}, err
+	}
+	var warnings []string
+	if err := removeOldLiveSyncFiles(rt.CacheDir); err != nil {
+		warnings = append(warnings, "fetched chats from an earlier version could not be removed from the live-sync cache folder")
 	}
 	state, ok, err := ar.SyncState(ctx, spec.SourceKind)
 	if err != nil {
@@ -966,7 +966,6 @@ func syncWebLive(ctx context.Context, ar *archive.Archive, rt runtime, provider 
 	defer cdpSession.Close(1000, "")
 	var payload []byte
 	var cursor archive.SyncCursor
-	var warnings []string
 	var noChanges bool
 	var syncStatuses []archive.ConversationSyncStatus
 	switch provider {
@@ -1015,12 +1014,11 @@ func syncWebLive(ctx context.Context, ar *archive.Archive, rt runtime, provider 
 		}
 		return webNoChangeStats(provider, spec.SourceKind, warnings), nil
 	}
-	tempPath, cleanup, err := writeLiveSyncTemp(rt, provider, payload)
-	if err != nil {
-		return archive.ImportStats{}, err
+	stream := chatgptweb.Stream
+	if provider == claudeweb.Provider {
+		stream = claudeweb.Stream
 	}
-	defer cleanup()
-	stats, err := syncWebSourceWithSync(ctx, ar, tempPath, provider, cursor, syncStatuses)
+	stats, err := ar.ImportPayloadWithSync(ctx, payload, provider, spec.SourceKind, cursor, syncStatuses, stream)
 	if err != nil {
 		return archive.ImportStats{}, err
 	}
@@ -1074,34 +1072,28 @@ func (f claudeCDPFetcher) Fetch(ctx context.Context, requestURL string) (claudew
 	return claudeweb.FetchResponse{Status: resp.Status, URL: resp.URL, Body: resp.Body}, nil
 }
 
-func writeLiveSyncTemp(rt runtime, provider string, payload []byte) (string, func(), error) {
-	dir := filepath.Join(rt.CacheDir, "live-sync")
-	if err := ensurePrivateDir(dir); err != nil {
-		return "", nil, err
+// removeOldLiveSyncFiles deletes fetched chats that earlier versions left in the cache folder when
+// they were stopped during an import.
+func removeOldLiveSyncFiles(cacheDir string) error {
+	dir := filepath.Join(cacheDir, "live-sync")
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
-	file, err := os.CreateTemp(dir, provider+"-*.json")
 	if err != nil {
-		return "", nil, fmt.Errorf("create private live sync temp file: %w", err)
+		return err
 	}
-	path := file.Name()
-	cleanup := func() {
-		_ = os.Remove(path)
+	for _, entry := range entries {
+		for _, pattern := range []string{chatgptweb.Provider + "-*.json", claudeweb.Provider + "-*.json"} {
+			if match, _ := filepath.Match(pattern, entry.Name()); match && entry.Type().IsRegular() {
+				if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+					return err
+				}
+			}
+		}
 	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		_ = file.Close()
-		cleanup()
-		return "", nil, fmt.Errorf("chmod live sync temp file: %w", err)
-	}
-	if _, err := file.Write(payload); err != nil {
-		_ = file.Close()
-		cleanup()
-		return "", nil, fmt.Errorf("write live sync temp file: %w", err)
-	}
-	if err := file.Close(); err != nil {
-		cleanup()
-		return "", nil, fmt.Errorf("close live sync temp file: %w", err)
-	}
-	return path, cleanup, nil
+	_ = os.Remove(dir) // stays if anything else is in it
+	return nil
 }
 
 func (a *App) webFreshness(ctx context.Context, rt runtime, sourceKind string) websync.Freshness {

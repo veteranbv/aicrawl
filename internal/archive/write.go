@@ -1,6 +1,7 @@
 package archive
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -121,6 +122,18 @@ func (a *Archive) ImportStreamWithSync(ctx context.Context, sourcePath, provider
 	if err != nil {
 		return ImportStats{}, &SourceError{Err: err}
 	}
+	return a.importStream(ctx, sourceHash, provider, sourceKind, cursor, statuses, parse)
+}
+
+// ImportPayloadWithSync imports a source that is in memory.
+func (a *Archive) ImportPayloadWithSync(ctx context.Context, payload []byte, provider, sourceKind string, cursor SyncCursor, statuses []ConversationSyncStatus, parse func(io.Reader, ConversationEmitter) error) (ImportStats, error) {
+	sum := sha256.Sum256(payload)
+	return a.importStream(ctx, hex.EncodeToString(sum[:]), provider, sourceKind, cursor, statuses, func(emit ConversationEmitter) error {
+		return parse(bytes.NewReader(payload), emit)
+	})
+}
+
+func (a *Archive) importStream(ctx context.Context, sourceHash, provider, sourceKind string, cursor SyncCursor, statuses []ConversationSyncStatus, parse func(ConversationEmitter) error) (ImportStats, error) {
 	importID := deterministicID("import", sourceKind, provider, sourceHash)
 	startedAt := timefmt.FormatUTC(time.Now())
 	stats := ImportStats{
@@ -130,7 +143,7 @@ func (a *Archive) ImportStreamWithSync(ctx context.Context, sourcePath, provider
 		SourceHash:      sourceHash,
 		PrivacyReminder: privacyReminder,
 	}
-	err = a.store.WithTx(ctx, func(tx *sql.Tx) error {
+	err := a.store.WithTx(ctx, func(tx *sql.Tx) error {
 		existing, ok, err := completedImportStats(ctx, tx, importID)
 		if err != nil {
 			return err

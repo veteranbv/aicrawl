@@ -43,15 +43,13 @@ requests).
   without skipping items, keeps `provider_updated_at` cursors monotonic across
   normal, seeded, and captured-source runs, never counts a conversation left by
   `--max-conversations` as fetched and reaches all of them in later runs, commits conversations,
-  cursor, and inaccessible status rows in one atomic SQLite transaction, and
-  deletes private temp batch files on every handled exit.
+  cursor, and inaccessible status rows in one atomic SQLite transaction.
 - **Harm if broken:** Silently skipped conversations, rewound or clobbered sync
-  cursors, split-brain SQLite state after interrupted syncs, or leaked private
-  temp JSON files on disk.
+  cursors, or split-brain SQLite state after interrupted syncs.
 
 | Spec | Covered Files | Invariants | Explicit Bounds |
 | :--- | :--- | :--- | :--- |
-| `WebSyncCursorLifecycle.tla` / `.cfg` | `internal/app/app.go`, `internal/archive/write.go`, `internal/sync/chatgptweb/live.go`, `internal/sync/claudeweb/live.go` | `TypeOK`, `NoSkippedPageItem`, `CursorMonotonic`, `NoCursorPastUnfetched`, `CappedRunKeepsCursor`, `AtomicSyncConsistency`, `NoLeakedTempFileOnHandledExit` | `PageSize = 2`, `MaxConversations = 3`, `FeedLen = 4`, `MaxRuns = 2`, timestamps in `0..2` |
+| `WebSyncCursorLifecycle.tla` / `.cfg` | `internal/app/app.go`, `internal/archive/write.go`, `internal/sync/chatgptweb/live.go`, `internal/sync/claudeweb/live.go` | `TypeOK`, `NoSkippedPageItem`, `CursorMonotonic`, `NoCursorPastUnfetched`, `CappedRunKeepsCursor`, `AtomicSyncConsistency` | `PageSize = 2`, `MaxConversations = 3`, `FeedLen = 4`, `MaxRuns = 2`, timestamps in `0..2` |
 | `WebSyncBackfillLifecycle.tla` / `.cfg` | `internal/sync/websync/progress.go`, `internal/sync/chatgptweb/live.go`, `internal/sync/claudeweb/live.go` | `TypeOK`, `NothingCoveredIsUnfetched`, `FinishedRunCoversTheList`, `EverythingIsFetchedInTheEnd` | 3 conversations, `Limit = 1`, `MaxTime = 2` |
 
 ### Browser Profile Launch and CDP Session Lifecycle
@@ -73,9 +71,8 @@ requests).
 ## Assumptions and Exclusions
 
 - **Unmaskable `SIGKILL` / power loss:** `WebSyncCursorLifecycle.tla` models
-  handled rollback and SQLite transaction atomicity, not `SIGKILL` strictly
-  between `writeLiveSyncTemp` and `defer cleanup()` (which can leave a private
-  `0600` temp file in the live-sync cache directory).
+  handled rollback. After `SIGKILL` it relies on SQLite to roll back an open
+  transaction. Fetched details are only in memory, so no file is left.
 - **OS PID reuse after successful launch:** `BrowserLaunchCDPLifecycle.tla`
   models process reaping during `LaunchProfile` startup and failure paths; it
   excludes manual `LaunchResult.Stop()` calls long after a successful launch.

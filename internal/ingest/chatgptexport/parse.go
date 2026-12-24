@@ -56,6 +56,11 @@ func StreamWebFile(path string, emit archive.ConversationEmitter) (archive.Parse
 	return streamFileWithSourceKind(path, "chatgpt_web", emit)
 }
 
+// StreamWeb reads fetched conversations.
+func StreamWeb(r io.Reader, emit archive.ConversationEmitter) (archive.ParsedSource, error) {
+	return parseReaderWithSourceKind(r, "chatgpt_web", emit)
+}
+
 func streamFileWithSourceKind(path, sourceKind string, emit archive.ConversationEmitter) (archive.ParsedSource, error) {
 	if emit == nil {
 		return archive.ParsedSource{}, fmt.Errorf("chatgpt stream callback is required")

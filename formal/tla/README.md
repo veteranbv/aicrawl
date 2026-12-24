@@ -57,6 +57,6 @@ pull request, push to `main`, and `workflow_dispatch`:
 
 | Spec | Covered Files | Key Invariants |
 | :--- | :--- | :--- |
-| `WebSyncCursorLifecycle.tla` / `.cfg` | `internal/app/app.go`, `internal/archive/write.go`, `internal/sync/chatgptweb/live.go`, `internal/sync/claudeweb/live.go` | `NoSkippedPageItem`, `CursorMonotonic`, `NoCursorPastUnfetched`, `CappedRunKeepsCursor`, `AtomicSyncConsistency`, `NoLeakedTempFileOnHandledExit` |
+| `WebSyncCursorLifecycle.tla` / `.cfg` | `internal/app/app.go`, `internal/archive/write.go`, `internal/sync/chatgptweb/live.go`, `internal/sync/claudeweb/live.go` | `NoSkippedPageItem`, `CursorMonotonic`, `NoCursorPastUnfetched`, `CappedRunKeepsCursor`, `AtomicSyncConsistency` |
 | `WebSyncBackfillLifecycle.tla` / `.cfg` | `internal/sync/websync/progress.go`, `internal/sync/chatgptweb/live.go`, `internal/sync/claudeweb/live.go` | `NothingCoveredIsUnfetched`, `FinishedRunCoversTheList`, `EverythingIsFetchedInTheEnd` |
 | `BrowserLaunchCDPLifecycle.tla` / `.cfg` | `internal/app/app.go`, `internal/sync/browser/launch.go`, `internal/sync/browser/session.go`, `internal/sync/cdp/fetch.go` | `NoKillAfterReap`, `NoOrphanProcessOnFailedLaunch`, `ReuseNeverSpawnsBrowser`, `FirstRunNeverWritesArchive`, `FetchRequiresAllowedOrigin`, `CDPClosedAtTerminal` |

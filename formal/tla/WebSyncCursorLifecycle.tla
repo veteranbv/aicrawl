@@ -5,8 +5,9 @@
 \* @covers: internal/sync/claudeweb/live.go
 \*
 \* Models bounded live web sync pagination, provider_updated_at cursor
-\* monotonicity, runs that stop at their limit, private temp-file cleanup, and
-\* single-transaction SQLite archive commits across consecutive sync cycles.
+\* monotonicity, runs that stop at their limit, and single-transaction SQLite
+\* archive commits across consecutive sync cycles. Fetched details stay in memory
+\* until they are committed.
 \* WebSyncBackfillLifecycle follows the individual conversations.
 \* How a source is hashed, and so when an import is skipped, is not modeled.
 EXTENDS Naturals
@@ -18,7 +19,7 @@ CONSTANTS
     MaxRuns
 
 VARIABLES
-    phase,               \* {"idle", "paginating", "seeded_fetch", "temp_written", "no_changes", "source_import", "aborted"}
+    phase,               \* {"idle", "paginating", "seeded_fetch", "fetched_batch", "no_changes", "source_import", "aborted"}
     offset,              \* 0..FeedLen (current pagination offset)
     nextExpectedOffset,  \* 0..FeedLen (ghost tracker for contiguous pagination)
     fetched,             \* 0..MaxConversations (accessible details fetched in current run)
@@ -27,7 +28,6 @@ VARIABLES
     maxObservedAt,       \* 0..2 (candidate provider_updated_at cursor in current run)
     maxProcessedTs,      \* 0..2 (max timestamp among actually processed items in current run)
     cursorAfter,         \* 0..2 (watermark loaded from sync_state at start of run)
-    tempFile,            \* {"absent", "present"}
     dbCursorKind,        \* {"none", "source_hash", "provider_updated_at"}
     dbCursorAt,          \* 0..2 (persisted provider_updated_at watermark)
     highWatermark,       \* 0..2 (ghost max persisted provider_updated_at across all runs)
@@ -37,7 +37,7 @@ VARIABLES
 
 vars == <<
     phase, offset, nextExpectedOffset, fetched, skippedInacc, capped,
-    maxObservedAt, maxProcessedTs, cursorAfter, tempFile,
+    maxObservedAt, maxProcessedTs, cursorAfter,
     dbCursorKind, dbCursorAt, highWatermark, dbSyncEpoch, dbStatusEpoch, runsLeft
 >>
 
@@ -45,7 +45,7 @@ Min(a, b) == IF a < b THEN a ELSE b
 Max(a, b) == IF a > b THEN a ELSE b
 
 TypeOK ==
-    /\ phase \in {"idle", "paginating", "seeded_fetch", "temp_written", "no_changes", "source_import", "aborted"}
+    /\ phase \in {"idle", "paginating", "seeded_fetch", "fetched_batch", "no_changes", "source_import", "aborted"}
     /\ offset \in 0..FeedLen
     /\ nextExpectedOffset \in 0..FeedLen
     /\ fetched \in 0..MaxConversations
@@ -54,7 +54,6 @@ TypeOK ==
     /\ maxObservedAt \in 0..2
     /\ maxProcessedTs \in 0..2
     /\ cursorAfter \in 0..2
-    /\ tempFile \in {"absent", "present"}
     /\ dbCursorKind \in {"none", "source_hash", "provider_updated_at"}
     /\ dbCursorAt \in 0..2
     /\ highWatermark \in 0..2
@@ -72,7 +71,6 @@ Init ==
     /\ maxObservedAt = 0
     /\ maxProcessedTs = 0
     /\ cursorAfter = 0
-    /\ tempFile = "absent"
     /\ dbCursorKind = "none"
     /\ dbCursorAt = 0
     /\ highWatermark = 0
@@ -95,7 +93,7 @@ StartPaginatedSync == \* internal/app/app.go:951
     /\ skippedInacc' = 0
     /\ capped' = FALSE
     /\ runsLeft' = runsLeft - 1
-    /\ UNCHANGED <<tempFile, dbCursorKind, dbCursorAt, highWatermark, dbSyncEpoch, dbStatusEpoch>>
+    /\ UNCHANGED <<dbCursorKind, dbCursorAt, highWatermark, dbSyncEpoch, dbStatusEpoch>>
 
 \* Load existing provider_updated_at cursor and begin seeded app-cache detail sync.
 StartSeededSync == \* internal/sync/chatgptweb/live.go:159
@@ -112,7 +110,7 @@ StartSeededSync == \* internal/sync/chatgptweb/live.go:159
     /\ skippedInacc' = 0
     /\ capped' = FALSE
     /\ runsLeft' = runsLeft - 1
-    /\ UNCHANGED <<tempFile, dbCursorKind, dbCursorAt, highWatermark, dbSyncEpoch, dbStatusEpoch>>
+    /\ UNCHANGED <<dbCursorKind, dbCursorAt, highWatermark, dbSyncEpoch, dbStatusEpoch>>
 
 \* Captured --source import sharing the same web source_kind.
 StartCapturedSourceImport == \* internal/app/app.go:925
@@ -128,7 +126,7 @@ StartCapturedSourceImport == \* internal/app/app.go:925
     /\ maxProcessedTs' = 0
     /\ cursorAfter' = 0
     /\ runsLeft' = runsLeft - 1
-    /\ UNCHANGED <<tempFile, dbCursorKind, dbCursorAt, highWatermark, dbSyncEpoch, dbStatusEpoch>>
+    /\ UNCHANGED <<dbCursorKind, dbCursorAt, highWatermark, dbSyncEpoch, dbStatusEpoch>>
 
 \* Process one whole list page. Details are fetched until MaxConversations; an
 \* accessible item past that is left for the next run and never read for its
@@ -151,7 +149,7 @@ FetchListPage == \* internal/sync/chatgptweb/live.go:170
                /\ maxProcessedTs' = Max(maxProcessedTs, ts)
                /\ nextExpectedOffset' = offset + pageAvail
                /\ offset' = offset + pageAvail
-               /\ UNCHANGED <<phase, cursorAfter, tempFile, dbCursorKind, dbCursorAt,
+               /\ UNCHANGED <<phase, cursorAfter, dbCursorKind, dbCursorAt,
                               highWatermark, dbSyncEpoch, dbStatusEpoch, runsLeft>>
 
 \* Stop pagination because an item timestamp is <= cursorAfter (older or equal).
@@ -164,7 +162,7 @@ StopAtCursorWatermark == \* internal/sync/claudeweb/live.go:207
         /\ maxProcessedTs' = Max(maxProcessedTs, olderTs)
         /\ phase' = "no_changes"
         /\ UNCHANGED <<offset, nextExpectedOffset, fetched, skippedInacc, capped, cursorAfter,
-                       tempFile, dbCursorKind, dbCursorAt, highWatermark,
+                       dbCursorKind, dbCursorAt, highWatermark,
                        dbSyncEpoch, dbStatusEpoch, runsLeft>>
 
 \* Complete seeded detail fetch (or all inaccessible). The IDs come from the app
@@ -174,20 +172,17 @@ FinishSeededFetch == \* internal/sync/chatgptweb/live.go:267
     /\ \E okCount \in 0..1 :
         /\ fetched' = okCount
         /\ skippedInacc' = 1 - okCount
-        /\ tempFile' = IF okCount = 1 THEN "present" ELSE "absent"
-        /\ phase' = IF okCount = 1 THEN "temp_written" ELSE "no_changes"
+        /\ phase' = IF okCount = 1 THEN "fetched_batch" ELSE "no_changes"
     /\ UNCHANGED <<offset, nextExpectedOffset, capped, maxObservedAt, maxProcessedTs, cursorAfter,
                    dbCursorKind, dbCursorAt, highWatermark, dbSyncEpoch, dbStatusEpoch, runsLeft>>
 
-\* Write private temp batch JSON file when paginated sync fetched >= 1 conversation
-\* and stopped at its limit, at the end of the list, or at the cursor.
-WriteTempBatch == \* internal/app/app.go:1018
+\* A paginated sync fetched >= 1 conversation and stopped at its limit, at the end
+\* of the list, or at the cursor.
+FinishPaginatedFetch == \* internal/app/app.go:1021
     /\ phase = "paginating"
     /\ fetched > 0
     /\ (capped \/ offset = FeedLen \/ cursorAfter > 0)
-    /\ tempFile = "absent"
-    /\ tempFile' = "present"
-    /\ phase' = "temp_written"
+    /\ phase' = "fetched_batch"
     /\ UNCHANGED <<offset, nextExpectedOffset, fetched, skippedInacc, capped, maxObservedAt,
                    maxProcessedTs, cursorAfter, dbCursorKind, dbCursorAt,
                    highWatermark, dbSyncEpoch, dbStatusEpoch, runsLeft>>
@@ -200,15 +195,14 @@ EnterNoChanges == \* internal/sync/chatgptweb/live.go:255
     /\ (offset = FeedLen \/ skippedInacc > 0)
     /\ phase' = "no_changes"
     /\ UNCHANGED <<offset, nextExpectedOffset, fetched, skippedInacc, capped, maxObservedAt,
-                   maxProcessedTs, cursorAfter, tempFile, dbCursorKind, dbCursorAt,
+                   maxProcessedTs, cursorAfter, dbCursorKind, dbCursorAt,
                    highWatermark, dbSyncEpoch, dbStatusEpoch, runsLeft>>
 
 \* Atomic single-transaction commit of conversations, monotonic provider_updated_at
-\* cursor, and inaccessible statuses, followed by defer cleanup() of the temp file.
+\* cursor, and inaccessible statuses.
 \* A run that stopped at its limit stores where to resume and keeps the cursor.
-CommitLiveSyncAtomic == \* internal/archive/write.go:110
-    /\ phase = "temp_written"
-    /\ tempFile = "present"
+CommitLiveSyncAtomic == \* internal/archive/write.go:129
+    /\ phase = "fetched_batch"
     /\ LET nextKind ==
                IF capped \/ maxObservedAt > 0 THEN "provider_updated_at"
                ELSE IF dbCursorKind = "provider_updated_at" THEN "provider_updated_at"
@@ -222,24 +216,21 @@ CommitLiveSyncAtomic == \* internal/archive/write.go:110
           /\ highWatermark' = Max(highWatermark, nextAt)
     /\ dbSyncEpoch' = dbSyncEpoch + 1
     /\ dbStatusEpoch' = dbSyncEpoch + 1
-    /\ tempFile' = "absent"
     /\ phase' = "idle"
     /\ UNCHANGED <<offset, nextExpectedOffset, fetched, skippedInacc, capped,
                    maxObservedAt, maxProcessedTs, cursorAfter, runsLeft>>
 
 \* Handled transaction rollback (parse error, invalid status, or SQLite error):
-\* database stays completely unchanged and defer cleanup() removes temp file.
-RollbackLiveSyncAtomic == \* internal/app/app.go:1022
-    /\ phase = "temp_written"
-    /\ tempFile = "present"
-    /\ tempFile' = "absent"
+\* database stays completely unchanged.
+RollbackLiveSyncAtomic == \* internal/archive/write.go:136
+    /\ phase = "fetched_batch"
     /\ phase' = "aborted"
     /\ UNCHANGED <<offset, nextExpectedOffset, fetched, skippedInacc, capped, maxObservedAt,
                    maxProcessedTs, cursorAfter, dbCursorKind, dbCursorAt,
                    highWatermark, dbSyncEpoch, dbStatusEpoch, runsLeft>>
 
 \* Atomic single-transaction commit of no-change check (inaccessible statuses + monotonic cursor).
-CommitNoChangesAtomic == \* internal/archive/write.go:224
+CommitNoChangesAtomic == \* internal/archive/write.go:237
     /\ phase = "no_changes"
     /\ LET nextKind ==
                IF maxObservedAt > 0 THEN "provider_updated_at"
@@ -255,10 +246,10 @@ CommitNoChangesAtomic == \* internal/archive/write.go:224
     /\ dbStatusEpoch' = dbSyncEpoch + 1
     /\ phase' = "idle"
     /\ UNCHANGED <<offset, nextExpectedOffset, fetched, skippedInacc, capped, maxObservedAt,
-                   maxProcessedTs, cursorAfter, tempFile, runsLeft>>
+                   maxProcessedTs, cursorAfter, runsLeft>>
 
 \* Captured --source import preserves an existing provider_updated_at cursor rather than clobbering it.
-CommitCapturedSourceAtomic == \* internal/archive/write.go:345
+CommitCapturedSourceAtomic == \* internal/archive/write.go:358
     /\ phase = "source_import"
     /\ dbCursorKind' = IF dbCursorKind = "provider_updated_at" THEN "provider_updated_at" ELSE "source_hash"
     /\ dbCursorAt' = IF dbCursorKind = "provider_updated_at" THEN dbCursorAt ELSE 0
@@ -266,7 +257,7 @@ CommitCapturedSourceAtomic == \* internal/archive/write.go:345
     /\ dbStatusEpoch' = dbSyncEpoch + 1
     /\ phase' = "idle"
     /\ UNCHANGED <<offset, nextExpectedOffset, fetched, skippedInacc, capped, maxObservedAt,
-                   maxProcessedTs, cursorAfter, tempFile, highWatermark, runsLeft>>
+                   maxProcessedTs, cursorAfter, highWatermark, runsLeft>>
 
 \* Explicit terminal stutter so TLC keeps deadlock checking enabled everywhere else.
 Terminated ==
@@ -280,7 +271,7 @@ Next ==
     \/ FetchListPage
     \/ StopAtCursorWatermark
     \/ FinishSeededFetch
-    \/ WriteTempBatch
+    \/ FinishPaginatedFetch
     \/ EnterNoChanges
     \/ CommitLiveSyncAtomic
     \/ RollbackLiveSyncAtomic
@@ -304,7 +295,4 @@ CappedRunKeepsCursor ==
 
 AtomicSyncConsistency ==
     (phase \in {"idle", "aborted"}) => (dbSyncEpoch = dbStatusEpoch)
-
-NoLeakedTempFileOnHandledExit ==
-    (phase \in {"idle", "aborted"}) => (tempFile = "absent")
 ====
