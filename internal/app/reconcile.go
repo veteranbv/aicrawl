@@ -19,6 +19,7 @@ type reconcileReport struct {
 	ArchivedMessages      int      `json:"archived_messages"`
 	MissingMessages       int      `json:"missing_messages"`
 	DivergentMessages     int      `json:"divergent_messages"`
+	OlderConversations    int      `json:"older_conversations"`
 	Warnings              []string `json:"warnings,omitempty"`
 	NextStep              string   `json:"next_step,omitempty"`
 }
@@ -43,7 +44,7 @@ func (a *App) reconcile(ctx context.Context, globals globalOptions, args []strin
 		return err
 	}
 	defer ar.Close()
-	report, err := reconcileSource(ctx, ar.DB(), parsed.positionals[0], provider)
+	report, err := reconcileSource(ctx, ar, parsed.positionals[0], provider)
 	if err != nil {
 		return err
 	}
@@ -60,14 +61,20 @@ func (a *App) reconcile(ctx context.Context, globals globalOptions, args []strin
 	); err != nil {
 		return err
 	}
+	if report.OlderConversations > 0 {
+		if err := writeTextLine(a.stdout, "The archive has a newer copy of %d conversations. An import does not change what it has of them.", report.OlderConversations); err != nil {
+			return err
+		}
+	}
 	if report.NextStep != "" {
 		return writeTextLine(a.stdout, "%s", report.NextStep)
 	}
 	return nil
 }
 
-func reconcileSource(ctx context.Context, db *sql.DB, path, provider string) (reconcileReport, error) {
+func reconcileSource(ctx context.Context, ar *archive.Archive, path, provider string) (reconcileReport, error) {
 	report := reconcileReport{}
+	db := ar.DB()
 	header, err := streamImportSource(path, provider, func(conversation archive.Conversation, warnings []string) error {
 		report.SourceConversations++
 		report.SourceMessages += len(conversation.Messages)
@@ -81,6 +88,13 @@ func reconcileSource(ctx context.Context, db *sql.DB, path, provider string) (re
 		} else {
 			report.MissingConversations++
 		}
+		older, err := ar.HasNewerCopy(ctx, conversation.ID, conversation.UpdatedAt)
+		if err != nil {
+			return err
+		}
+		if older {
+			report.OlderConversations++
+		}
 		for _, message := range conversation.Messages {
 			archivedText, exists, err := messageText(ctx, db, message.ID)
 			if err != nil {
@@ -88,7 +102,7 @@ func reconcileSource(ctx context.Context, db *sql.DB, path, provider string) (re
 			}
 			if exists {
 				report.ArchivedMessages++
-				if archivedText != textnorm.Normalize(message.Text) {
+				if !older && archivedText != textnorm.Normalize(message.Text) {
 					report.DivergentMessages++
 				}
 			} else {

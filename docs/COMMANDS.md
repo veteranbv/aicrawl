@@ -121,7 +121,7 @@ aicrawl reconcile ./claude-export.zip --provider claude
 aicrawl reconcile ./export.zip --provider auto --json
 ```
 
-The report includes source conversation/message counts, archived conversation/message counts, missing counts, divergent message projection counts, parser warnings, and a next step when backfill or refresh is needed. If rows are missing or divergent, run `aicrawl import` with the same official export to backfill or refresh through the normal idempotent import path. Reconciliation compares normalized stored message text and never emits message bodies.
+The report includes source conversation/message counts, archived conversation/message counts, missing counts, divergent message projection counts, parser warnings, and a next step when backfill or refresh is needed. `older_conversations` counts conversations of which the archive has a newer copy. Their messages are not reported as divergent, because an import does not change them. If rows are missing or divergent, run `aicrawl import` with the same official export to backfill or refresh through the normal idempotent import path. Reconciliation compares normalized stored message text and never emits message bodies.
 
 ## `sync web`
 
