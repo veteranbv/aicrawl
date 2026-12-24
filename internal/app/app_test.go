@@ -1816,6 +1816,24 @@ func TestSyncWebCappedRunsReachEveryConversation(t *testing.T) {
 	}
 }
 
+func TestSyncWebTextOutputHasTheWarnings(t *testing.T) {
+	for _, provider := range []string{"chatgpt", "claude"} {
+		t.Run(provider, func(t *testing.T) {
+			feed := &fakeFeed{provider: provider, ids: []string{"c1", "c2", "c3"}}
+			feed.start(t)
+			run := func(limit string) string {
+				return mustRunCLI(t, "sync", "web", "--provider", provider, "--cdp-url", feed.url, "--max-conversations", limit)
+			}
+			if out := run("2"); strings.Count(out, "warning: ") != 1 || !strings.Contains(out, "--max-conversations") {
+				t.Errorf("output = %q, want a warning that names the limit", out)
+			}
+			if out := run("50"); strings.Contains(out, "warning: ") {
+				t.Errorf("output = %q, want no warning after the last conversation", out)
+			}
+		})
+	}
+}
+
 func TestSyncWebStartsOverWhenTheListHasNoTimes(t *testing.T) {
 	for _, provider := range []string{"chatgpt", "claude"} {
 		t.Run(provider, func(t *testing.T) {
@@ -2265,6 +2283,7 @@ type fakeFeed struct {
 	sameTime int  // the first ids that share one update time
 	untimed  bool // leave update times out
 	details  []string
+	url      string // set by start
 }
 
 var fetchedURL = regexp.MustCompile(`await fetch\(("https://[^"]*")`)
@@ -2362,6 +2381,7 @@ func (f *fakeFeed) start(t *testing.T) (sync func(args ...string) archive.Import
 	}))
 	t.Cleanup(server.Close)
 	wsURL = "ws" + strings.TrimPrefix(server.URL, "http") + "/devtools/page/1"
+	f.url = server.URL
 
 	sync = func(args ...string) archive.ImportStats {
 		t.Helper()
