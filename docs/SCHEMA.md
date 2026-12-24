@@ -84,7 +84,7 @@ Important columns:
 - `sender`: optional provider sender display value.
 - `ordinal`: deterministic order within the conversation.
 - `is_current_path`: whether the message is on the known current path.
-- `is_path_known`: whether path membership is known.
+- `is_path_known`: whether path membership is known. If no message of a conversation is on the current path, `--path current` shows only the messages for which this is `0`.
 - `text`: normalized searchable transcript projection.
 - `raw_payload`: original message/node JSON.
 

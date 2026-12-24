@@ -60,6 +60,7 @@ mkdir -p "$SMOKE/codex-root"
 cp ./testdata/redacted/codex-session.fixture.jsonl "$SMOKE/codex-root/session.jsonl"
 "$BIN" import "$SMOKE/codex-root" --provider codex --dry-run --json
 "$BIN" import ./testdata/redacted/gemini-session.fixture.json --provider gemini --json
+"$BIN" import ./testdata/redacted/gemini-session.fixture.jsonl --provider gemini --json
 "$BIN" import ./testdata/redacted/claude-code-session.fixture.jsonl --provider claude-code --json
 "$BIN" import ./testdata/redacted/hermes-session.fixture.json --provider hermes --json
 "$BIN" sync web --provider chatgpt --source ./testdata/redacted/chatgpt-web-conversation.fixture.json --json
@@ -76,6 +77,7 @@ touch "$SMOKE/chatgpt-app-cache/conversations-v3-fixture/chatgpt-fixture-cache-i
 "$BIN" search "openclaw jsonl fixture assistant phrase" --provider openclaw --json
 "$BIN" search "codex jsonl fixture assistant phrase" --provider codex --json
 "$BIN" search "gemini cli fixture assistant phrase" --provider gemini --json
+"$BIN" search "gemini jsonl fixture second answer" --provider gemini --json
 "$BIN" search "claude code jsonl fixture assistant phrase" --provider claude-code --json
 "$BIN" search "hermes json fixture assistant phrase" --provider hermes --json
 "$BIN" search "web sync claude fixture assistant phrase" --provider claude --json

@@ -51,6 +51,7 @@ jobs:
             "./internal/textnorm:FuzzTextNormAndQuery"
             "./internal/sync/webdiscover:FuzzDiscoverRedaction"
             "./internal/ingest/chatgptexport:FuzzParseChatGPTData"
+            "./internal/ingest/geminicli:FuzzSessionLog"
             "./internal/sync/cdp:FuzzOriginAllowed"
           )
           ran=0

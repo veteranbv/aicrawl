@@ -20,11 +20,7 @@ func StreamFile(path string, emit archive.ConversationEmitter) (archive.ParsedSo
 	if emit == nil {
 		return archive.ParsedSource{}, fmt.Errorf("gemini stream callback is required")
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return archive.ParsedSource{}, fmt.Errorf("read Gemini session JSON: %w", err)
-	}
-	conversation, warnings, err := parseData(data, filepath.Base(path))
+	conversation, warnings, err := parseFile(path)
 	if err != nil {
 		return archive.ParsedSource{}, err
 	}
@@ -34,11 +30,33 @@ func StreamFile(path string, emit archive.ConversationEmitter) (archive.ParsedSo
 	return archive.ParsedSource{Provider: Provider, SourceKind: SourceKind}, nil
 }
 
-func parseData(data []byte, fallbackID string) (archive.Conversation, []string, error) {
+func parseFile(path string) (archive.Conversation, []string, error) {
+	if strings.EqualFold(filepath.Ext(path), ".jsonl") {
+		file, err := os.Open(path)
+		if err != nil {
+			return archive.Conversation{}, nil, fmt.Errorf("open Gemini session JSONL: %w", err)
+		}
+		defer file.Close()
+		log, err := readSessionLog(file)
+		if err != nil {
+			return archive.Conversation{}, nil, err
+		}
+		return log.conversation()
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return archive.Conversation{}, nil, fmt.Errorf("read Gemini session JSON: %w", err)
+	}
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(data, &object); err != nil {
 		return archive.Conversation{}, nil, fmt.Errorf("parse Gemini session JSON: %w", err)
 	}
+	conversation, warnings, err := parseSession(object, filepath.Base(path))
+	conversation.RawPayload = data
+	return conversation, warnings, err
+}
+
+func parseSession(object map[string]json.RawMessage, fallbackID string) (archive.Conversation, []string, error) {
 	rawID := localtext.StringField(object, "sessionId")
 	if rawID == "" {
 		rawID = strings.TrimSuffix(fallbackID, filepath.Ext(fallbackID))
@@ -67,14 +85,13 @@ func parseData(data []byte, fallbackID string) (archive.Conversation, []string, 
 		messages[i].ConversationID = conversationID
 	}
 	return archive.Conversation{
-		ID:         conversationID,
-		Provider:   Provider,
-		RawID:      rawID,
-		Title:      "Gemini session " + rawID,
-		CreatedAt:  localtext.TimeField(object, "startTime"),
-		UpdatedAt:  localtext.TimeField(object, "lastUpdated"),
-		RawPayload: data,
-		Messages:   messages,
+		ID:        conversationID,
+		Provider:  Provider,
+		RawID:     rawID,
+		Title:     "Gemini session " + rawID,
+		CreatedAt: localtext.TimeField(object, "startTime"),
+		UpdatedAt: localtext.TimeField(object, "lastUpdated"),
+		Messages:  messages,
 	}, warnings, nil
 }
 
@@ -87,10 +104,14 @@ func parseMessage(raw json.RawMessage, sessionID string, ordinal int) (archive.M
 	role := normalizeRole(sourceType)
 	text := ""
 	if rawContent, ok := object["content"]; ok {
-		text = localtext.Text(rawContent)
+		text = visibleText(rawContent)
 	}
 	if text == "" {
 		return archive.Message{}, false
+	}
+	if role == "user" && (strings.HasPrefix(text, "<session_context>") || strings.HasPrefix(text, "<hook_context>")) {
+		// Gemini CLI writes these itself, in the name of the user.
+		role = "system"
 	}
 	rawID := localtext.StringField(object, "id")
 	if rawID == "" {
@@ -109,6 +130,25 @@ func parseMessage(raw json.RawMessage, sessionID string, ordinal int) (archive.M
 		Text:          text,
 		RawPayload:    raw,
 	}, true
+}
+
+// visibleText leaves out the parts that hold the model's thoughts.
+func visibleText(content json.RawMessage) string {
+	var parts []json.RawMessage
+	if err := json.Unmarshal(content, &parts); err != nil {
+		parts = []json.RawMessage{content}
+	}
+	var texts []string
+	for _, part := range parts {
+		var object map[string]json.RawMessage
+		if err := json.Unmarshal(part, &object); err == nil && string(object["thought"]) == "true" {
+			continue
+		}
+		if text := localtext.Text(part); text != "" {
+			texts = append(texts, text)
+		}
+	}
+	return strings.Join(texts, "\n\n")
 }
 
 func normalizeRole(sourceType string) string {

@@ -48,7 +48,11 @@ Keep provider formats and the archive schema in this repo. Export and transcript
 | Live web sync attaches only to a page of the provider | `TestResolveWebSocketURLSkipsPagesOfOtherSites` |
 | The fetched batch file is private and removed after the import | `TestLiveSyncBatchFileIsPrivate`, `TestSyncWebRemovesTheFetchedBatchFile` |
 | A sync with nothing new still records inaccessible conversations | `TestRecordWebSyncNoChangesKeepsInaccessibleStatuses` |
-| Security boundaries and parsers uphold fuzz invariants offline (`sqlsafe`, ZIP paths, Markdown export filenames/headings, `textnorm`, `webdiscover`, ChatGPT export graph/timestamps, CDP origin allowlist) | `FuzzValidateReadOnlySQL`, `FuzzMarkdownExportSanitization`, `FuzzValidateZipEntry`, `FuzzTextNormAndQuery`, `FuzzDiscoverRedaction`, `FuzzParseChatGPTData`, `FuzzOriginAllowed` |
+| A Gemini session log is replayed the way Gemini CLI does it, but a message that Gemini removed stays in the archive, and only what the user went back past leaves the current path | `TestStreamFileParsesGeminiSessionLog`, `TestSessionLogRecords`, `TestSessionLogKeepsWhatADamagedFileStillHas` |
+| Gemini sessions are found by content at any size, thoughts are never archived as text, and a session file that cannot be decoded is reported | `TestIsSessionFile`, `TestGeminiTextLeavesOutThoughtsAndMarksGeneratedContext`, `TestDirectoryImportReadsGeminiSessions` |
+| An old Gemini `.json` file never overwrites the newer `.jsonl` copy of the session | `TestCheckNewerCopy`, `TestDirectoryImportDoesNotGoBackToAnOldGeminiCopy` |
+| Messages known to be off the current path are never shown as current, even if none is on it | `TestCurrentPathIsEmptyWhenEveryMessageIsKnownToBeOffIt` |
+| Security boundaries and parsers uphold fuzz invariants offline (`sqlsafe`, ZIP paths, Markdown export filenames/headings, `textnorm`, `webdiscover`, ChatGPT export graph/timestamps, Gemini session logs, CDP origin allowlist) | `FuzzValidateReadOnlySQL`, `FuzzMarkdownExportSanitization`, `FuzzValidateZipEntry`, `FuzzTextNormAndQuery`, `FuzzDiscoverRedaction`, `FuzzParseChatGPTData`, `FuzzSessionLog`, `FuzzOriginAllowed` |
 
 Fix the code when one of these tests fails. Change a test only when the product behavior is supposed to change. Add a row when a test or a type enforces a new rule.
 

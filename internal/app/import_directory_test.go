@@ -193,3 +193,119 @@ func TestDirectoryImportStopsWhenTheArchiveFails(t *testing.T) {
 		t.Fatalf("error = %v, output %q, want the run to stop at source 1", err, stdout.String())
 	}
 }
+
+func TestDirectoryImportReadsGeminiSessions(t *testing.T) {
+	useTemporaryHome(t)
+	root := t.TempDir()
+	chats := filepath.Join(root, "tmp", "project", "chats")
+	message := func(id, text string) string {
+		return fmt.Sprintf(`{"id":%q,"type":"user","timestamp":"2026-01-01T00:00:01Z","content":%q}`, id, text)
+	}
+	header := func(id string) string {
+		return fmt.Sprintf(`{"sessionId":%q,"projectHash":"p","startTime":"2026-01-01T00:00:00Z"}`, id)
+	}
+	old := message("m1", "old text")
+	writeSource(t, filepath.Join(chats, "session-1.json"), `{"sessionId":"resumed","messages":[`+old+`,`+message("m0", "uncopied text")+`]}`)
+	resumed := filepath.Join(chats, "session-1.jsonl")
+	writeSource(t, resumed, strings.Join([]string{header("resumed"), message("m1", "new text"), message("m2", "undone text"), `{"$rewindTo":"m2"}`}, "\n"))
+	writeSource(t, filepath.Join(chats, "resumed", "AGENT.JSONL"), header("agent")+"\n"+message("m1", "subagent text"))
+	writeSource(t, filepath.Join(chats, "session-2.jsonl"), header("damaged")[:30]+"\n"+old)
+	writeSource(t, filepath.Join(chats, "session-3.jsonl"), `{"sessionId":"empty"}`)
+	writeSource(t, filepath.Join(root, "settings.json"), `{"theme":"dark"}`)
+	writeSource(t, filepath.Join(root, "events.jsonl"), `{"event":"x"}`)
+
+	run := func(args ...string) ([]byte, error) {
+		var stdout bytes.Buffer
+		cli := New()
+		cli.stdout = &stdout
+		err := cli.Run(context.Background(), args)
+		return stdout.Bytes(), err
+	}
+	importAll := func(want importDirectoryStats) {
+		t.Helper()
+		output, err := run("import", root, "--provider", "gemini", "--json")
+		if err == nil || !strings.Contains(err.Error(), "1 of 5 sources") || strings.Contains(err.Error(), "session-") {
+			t.Fatalf("error = %v, want it to report the damaged session without its name", err)
+		}
+		var got importDirectoryStats
+		if err := json.Unmarshal(output, &got); err != nil {
+			t.Fatalf("decode report: %v", err)
+		}
+		if got.Sources != 5 || got.FailedSources != 1 || got.SkippedSources != 1 || got.ImportedSources != want.ImportedSources || got.AlreadyImportedSources != want.AlreadyImportedSources {
+			t.Fatalf("report = %+v, want %+v", got, want)
+		}
+	}
+	texts := func(id, path string) string {
+		t.Helper()
+		output, err := run("messages", "--conversation", "gemini:"+id, "--path", path, "--json")
+		if err != nil {
+			t.Fatalf("messages: %v", err)
+		}
+		var found []string
+		for _, text := range []string{"old text", "uncopied text", "new text", "undone text", "subagent text", "later text"} {
+			if strings.Contains(string(output), text) {
+				found = append(found, text)
+			}
+		}
+		return strings.Join(found, ", ")
+	}
+
+	importAll(importDirectoryStats{ImportedSources: 3})
+	for _, want := range []struct{ id, path, texts string }{
+		{"resumed", "current", "uncopied text, new text"},
+		{"resumed", "all", "uncopied text, new text, undone text"},
+		{"agent", "current", "subagent text"},
+	} {
+		if got := texts(want.id, want.path); got != want.texts {
+			t.Fatalf("%s messages of %s = %q, want %q", want.path, want.id, got, want.texts)
+		}
+	}
+
+	file, err := os.OpenFile(resumed, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatalf("open session: %v", err)
+	}
+	if _, err := file.WriteString("\n" + message("m3", "later text") + "\n"); err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	importAll(importDirectoryStats{ImportedSources: 1, AlreadyImportedSources: 2})
+	if got := texts("resumed", "current"); got != "uncopied text, new text, later text" {
+		t.Fatalf("messages after the session went on = %q", got)
+	}
+}
+
+func TestDirectoryImportDoesNotGoBackToAnOldGeminiCopy(t *testing.T) {
+	useTemporaryHome(t)
+	root := t.TempDir()
+	const header = `{"sessionId":"s","projectHash":"p","startTime":"2026-01-01T00:00:00Z"}`
+	message := func(id, text string) string {
+		return fmt.Sprintf(`{"id":%q,"type":"user","timestamp":"2026-01-01T00:00:01Z","content":%q}`, id, text)
+	}
+	run := func(args ...string) string {
+		t.Helper()
+		var stdout bytes.Buffer
+		cli := New()
+		cli.stdout = &stdout
+		if err := cli.Run(context.Background(), args); err != nil {
+			t.Fatalf("%s: %v", args[0], err)
+		}
+		return stdout.String()
+	}
+	writeSource(t, filepath.Join(root, "session-1.json"), `{"sessionId":"s","messages":[`+message("m1", "old text")+`]}`)
+	log := filepath.Join(root, "session-1.jsonl")
+	writeSource(t, log, header+"\n"+message("m1", "new text"))
+
+	run("import", log, "--provider", "gemini")
+	for range 2 {
+		output := run("import", root, "--provider", "gemini", "--json")
+		if !strings.Contains(output, `"skipped_sources": 1`) || !strings.Contains(output, "newer .jsonl copy") {
+			t.Fatalf("report does not say that the old copy was skipped: %s", output)
+		}
+		if got := run("messages", "--conversation", "gemini:s", "--path", "all"); !strings.Contains(got, "new text") || strings.Contains(got, "old text") {
+			t.Fatalf("messages = %q, want the newer text", got)
+		}
+	}
+}

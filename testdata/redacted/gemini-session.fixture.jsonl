@@ -1,0 +1,15 @@
+{"sessionId":"gemini-session-2","projectHash":"redacted-project","startTime":"2026-04-20T09:00:00.000Z","lastUpdated":"2026-04-20T09:00:00.000Z","kind":"main"}
+{"id":"context-1","timestamp":"2026-04-20T09:00:00.100Z","type":"user","content":[{"text":"<session_context>\nredacted environment\n</session_context>"}]}
+{"id":"user-1","timestamp":"2026-04-20T09:00:01.000Z","type":"user","content":[{"text":"gemini jsonl fixture first question"}]}
+{"id":"gemini-1","timestamp":"2026-04-20T09:00:02.000Z","type":"gemini","content":"","toolCalls":[{"id":"call-1","name":"read_file","args":{},"status":"executing","timestamp":"2026-04-20T09:00:02.000Z"}]}
+{"id":"gemini-1","timestamp":"2026-04-20T09:00:02.000Z","type":"gemini","content":[{"text":"gemini jsonl fixture private thought","thought":true},{"text":"gemini jsonl fixture first answer"}],"toolCalls":[{"id":"call-1","name":"read_file","args":{},"status":"success","timestamp":"2026-04-20T09:00:02.000Z","result":[{"functionResponse":{"id":"call-1","name":"read_file","response":{"output":"gemini jsonl fixture tool output"}}}]}]}
+{"id":"tool-1","timestamp":"2026-04-20T09:00:03.000Z","type":"user","content":[{"functionResponse":{"id":"call-1","name":"read_file","response":{"output":"gemini jsonl fixture tool output"}}}]}
+{"$set":{"lastUpdated":"2026-04-20T09:00:03.000Z"}}
+{"id":"user-2","timestamp":"2026-04-20T09:01:00.000Z","type":"user","content":[{"text":"gemini jsonl fixture undone question"}]}
+{"id":"gemini-2","timestamp":"2026-04-20T09:01:01.000Z","type":"gemini","content":"gemini jsonl fixture undone answer"}
+{"$rewindTo":"user-2"}
+{"id":"user-3","timestamp":"2026-04-20T09:02:00.000Z","type":"user","content":[{"text":"gemini jsonl fixture second question"}]}
+{"id":"summary-1","timestamp":"2026-04-20T09:03:00.000Z","type":"user","content":[{"text":"gemini jsonl fixture summary of the chat so far"}]}
+{"$patch":{"removeIds":["context-1","user-1","gemini-1","tool-1"],"orderIds":["summary-1","user-3"]}}
+{"id":"gemini-3","timestamp":"2026-04-20T09:04:00.000Z","type":"gemini","content":"gemini jsonl fixture second answer"}
+{"$set":{"summary":"redacted summary","lastUpdated":"2026-04-20T09:04:00.000Z"}}
