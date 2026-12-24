@@ -1,9 +1,22 @@
 package chatgptweb
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
+	"maps"
+	"math/rand"
+	"net/url"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/openclaw/aicrawl/internal/sync/websync"
+	"github.com/openclaw/aicrawl/internal/timefmt"
 )
 
 type fakeFetcher map[string][]byte
@@ -34,6 +47,7 @@ func (e errMissingFixture) Error() string { return "missing fixture for " + stri
 func TestFetchLiveBuildsChatGPTDetailArray(t *testing.T) {
 	payload, err := FetchLive(context.Background(), fakeFetcher{
 		"https://chatgpt.com/backend-api/conversations?offset=0&limit=2&order=updated": []byte(`{"items":[{"id":"chatgpt-live-1"},{"id":"chatgpt-live-2"}]}`),
+		"https://chatgpt.com/backend-api/conversations?offset=2&limit=2&order=updated": []byte(`{"items":[]}`),
 		"https://chatgpt.com/backend-api/conversation/chatgpt-live-1":                  []byte(chatGPTDetail("chatgpt-live-1", "one")),
 		"https://chatgpt.com/backend-api/conversation/chatgpt-live-2":                  []byte(chatGPTDetail("chatgpt-live-2", "two")),
 	}, LiveOptions{MaxConversations: 2, PageSize: 2})
@@ -73,6 +87,7 @@ func TestFetchLiveWithCursorRecordsChatGPTProviderWatermark(t *testing.T) {
 			Status: 200,
 			Body:   []byte(`{"items":[{"id":"chatgpt-live-1","update_time":1760000060}]}`),
 		},
+		"https://chatgpt.com/backend-api/conversations?offset=1&limit=1&order=updated": {Status: 200, Body: []byte(`{"items":[]}`)},
 		"https://chatgpt.com/backend-api/conversation/chatgpt-live-1": {
 			Status: 200,
 			Body:   []byte(chatGPTDetail("chatgpt-live-1", "one")),
@@ -182,7 +197,7 @@ func TestFetchLiveSkipsInaccessibleChatGPTDetails(t *testing.T) {
 			Status: 404,
 			Body:   []byte(`{"error":"not found"}`),
 		},
-		"https://chatgpt.com/backend-api/conversations?offset=2&limit=1&order=updated": {
+		"https://chatgpt.com/backend-api/conversations?offset=2&limit=2&order=updated": {
 			Status: 200,
 			Body:   []byte(`{"items":[{"id":"chatgpt-live-1"},{"id":"chatgpt-live-2"}]}`),
 		},
@@ -205,11 +220,8 @@ func TestFetchLiveSkipsInaccessibleChatGPTDetails(t *testing.T) {
 	}
 }
 
-func TestFetchLivePaginationDoesNotSkipOffsetWhenLimitBelowPageSize(t *testing.T) {
-	// MaxConversations=4, PageSize=3:
-	// Page 1: offset=0, limit=3 -> 2 ok + 1 inaccessible (len=2)
-	// Page 2: offset=3, limit=min(3, 4-2)=2 -> 2 inaccessible (len=2)
-	// Page 3 must request offset=5 (3+2), NOT offset=6 (3+3), so index 5 is fetched!
+func TestFetchLivePaginationReachesItemsPastInaccessibleDetails(t *testing.T) {
+	// Inaccessible details do not count toward the limit, so the run needs all three pages.
 	result, err := FetchLiveWithCursor(context.Background(), fakeStatusFetcher{
 		"https://chatgpt.com/backend-api/conversations?offset=0&limit=3&order=updated": {
 			Status: 200,
@@ -218,23 +230,24 @@ func TestFetchLivePaginationDoesNotSkipOffsetWhenLimitBelowPageSize(t *testing.T
 		"https://chatgpt.com/backend-api/conversation/c0": {Status: 200, Body: []byte(chatGPTDetail("c0", "zero"))},
 		"https://chatgpt.com/backend-api/conversation/c1": {Status: 200, Body: []byte(chatGPTDetail("c1", "one"))},
 		"https://chatgpt.com/backend-api/conversation/c2": {Status: 404, Body: []byte(`{}`)},
-		"https://chatgpt.com/backend-api/conversations?offset=3&limit=2&order=updated": {
+		"https://chatgpt.com/backend-api/conversations?offset=3&limit=3&order=updated": {
 			Status: 200,
-			Body:   []byte(`{"items":[{"id":"c3"},{"id":"c4"}]}`),
+			Body:   []byte(`{"items":[{"id":"c3"},{"id":"c4"},{"id":"c5"}]}`),
 		},
 		"https://chatgpt.com/backend-api/conversation/c3": {Status: 404, Body: []byte(`{}`)},
 		"https://chatgpt.com/backend-api/conversation/c4": {Status: 404, Body: []byte(`{}`)},
-		"https://chatgpt.com/backend-api/conversations?offset=5&limit=2&order=updated": {
+		"https://chatgpt.com/backend-api/conversations?offset=6&limit=3&order=updated": {
 			Status: 200,
-			Body:   []byte(`{"items":[{"id":"c5"}]}`),
+			Body:   []byte(`{"items":[{"id":"c6"}]}`),
 		},
 		"https://chatgpt.com/backend-api/conversation/c5": {Status: 200, Body: []byte(chatGPTDetail("c5", "five"))},
+		"https://chatgpt.com/backend-api/conversation/c6": {Status: 200, Body: []byte(chatGPTDetail("c6", "six"))},
 	}, LiveOptions{MaxConversations: 4, PageSize: 3})
 	if err != nil {
 		t.Fatalf("FetchLiveWithCursor pagination: %v", err)
 	}
-	if result.FetchedConversations != 3 {
-		t.Fatalf("fetched = %d, want 3 (c0, c1, c5)", result.FetchedConversations)
+	if result.FetchedConversations != 4 {
+		t.Fatalf("fetched = %d, want 4 (c0, c1, c5, c6)", result.FetchedConversations)
 	}
 }
 
@@ -254,11 +267,11 @@ func TestFetchLiveCursorDoesNotRegressOrAdvancePastCap(t *testing.T) {
 		t.Fatalf("cursor regressed: %+v", noChange.Cursor)
 	}
 
-	// Unfetched item skipped due to MaxConversations must not poison maxObservedAt.
+	// A run that stops at its limit leaves the cursor alone and says where the next run resumes.
 	capped, err := FetchLiveWithCursor(context.Background(), fakeStatusFetcher{
-		"https://chatgpt.com/backend-api/conversations?offset=0&limit=1&order=updated": {
+		"https://chatgpt.com/backend-api/conversations?offset=0&limit=2&order=updated": {
 			Status: 200,
-			Body:   []byte(`{"items":[{"id":"c1","update_time":1760000060},{"id":"c2","update_time":1760009999}]}`),
+			Body:   []byte(`{"items":[{"id":"c1","update_time":1760000060},{"id":"c2","update_time":1760000000}]}`),
 		},
 		"https://chatgpt.com/backend-api/conversation/c1": {
 			Status: 200,
@@ -268,8 +281,12 @@ func TestFetchLiveCursorDoesNotRegressOrAdvancePastCap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FetchLiveWithCursor capped: %v", err)
 	}
-	if capped.Cursor.At != "2025-10-09T08:54:20.000000000Z" {
-		t.Fatalf("cursor poisoned by unfetched cap-skipped item: got %q", capped.Cursor.At)
+	want := LiveCursor{Kind: "provider_updated_at", BackfillNewestAt: "2025-10-09T08:54:20.000000000Z", BackfillResumeAt: "2025-10-09T08:53:20.000000000Z", CandidateCount: 1}
+	if capped.Cursor != want {
+		t.Fatalf("cursor after a capped run = %+v, want %+v", capped.Cursor, want)
+	}
+	if len(capped.Warnings) != 1 || !strings.Contains(capped.Warnings[0], "--max-conversations") {
+		t.Fatalf("warnings = %q, want one that names the limit", capped.Warnings)
 	}
 
 	// Seeded sync with older conversation must preserve existing CursorAfter.
@@ -284,6 +301,174 @@ func TestFetchLiveCursorDoesNotRegressOrAdvancePastCap(t *testing.T) {
 	}
 	if seeded.Cursor.At != "2025-10-09T09:00:00.000000000Z" {
 		t.Fatalf("seeded sync regressed cursor: got %q", seeded.Cursor.At)
+	}
+}
+
+// feed answers list and detail requests the way ChatGPT does, newest update first.
+type feed struct {
+	updated  map[string]int64 // conversation ID to update time
+	stored   map[string]int64 // update time of the version last fetched
+	details  int
+	onDetail func(id string)
+}
+
+func (f *feed) Fetch(_ context.Context, requestURL string) (FetchResponse, error) {
+	parsed, err := url.Parse(requestURL)
+	if err != nil {
+		return FetchResponse{}, err
+	}
+	if !strings.HasSuffix(parsed.Path, "/conversations") {
+		id := path.Base(parsed.Path)
+		f.details++
+		if f.onDetail != nil {
+			f.onDetail(id)
+		}
+		f.stored[id] = f.updated[id]
+		return FetchResponse{Status: 200, Body: fmt.Appendf(nil, `{"id":%q,"update_time":%s,"mapping":{}}`, id, f.time(id))}, nil
+	}
+	ids := slices.SortedFunc(maps.Keys(f.updated), func(a, b string) int {
+		return cmp.Or(cmp.Compare(f.updated[b], f.updated[a]), cmp.Compare(a, b))
+	})
+	offset, _ := strconv.Atoi(parsed.Query().Get("offset"))
+	limit, _ := strconv.Atoi(parsed.Query().Get("limit"))
+	var items []string
+	for _, id := range ids[min(offset, len(ids)):min(offset+limit, len(ids))] {
+		items = append(items, fmt.Sprintf(`{"id":%q,"update_time":%s}`, id, f.time(id)))
+	}
+	return FetchResponse{Status: 200, Body: []byte(`{"items":[` + strings.Join(items, ",") + `]}`)}, nil
+}
+
+func (f *feed) time(id string) string { return strconv.FormatInt(f.updated[id], 10) }
+
+func TestFetchLiveCappedRunsNeverSkipAConversation(t *testing.T) {
+	for seed := int64(1); seed <= 300; seed++ {
+		rng := rand.New(rand.NewSource(seed))
+		clock := int64(1760000000)
+		f := &feed{updated: map[string]int64{}, stored: map[string]int64{}}
+		touch := func(id string) {
+			clock++
+			f.updated[id] = clock
+		}
+		// change adds a conversation or updates one that exists.
+		change := func() { touch(fmt.Sprintf("c%d", rng.Intn(len(f.updated)+3))) }
+		remove := func() {
+			ids := slices.Sorted(maps.Keys(f.updated))
+			id := ids[rng.Intn(len(ids))]
+			delete(f.updated, id)
+			delete(f.stored, id)
+		}
+		change()
+		limit := 1 + rng.Intn(4)
+		var cursor LiveCursor
+		run := func() LiveResult {
+			f.details = 0
+			result, err := FetchLiveWithCursor(context.Background(), f, LiveOptions{
+				MaxConversations: limit,
+				PageSize:         3 + rng.Intn(4),
+				CursorAfter:      cursor.At,
+				BackfillNewestAt: cursor.BackfillNewestAt,
+				BackfillResumeAt: cursor.BackfillResumeAt,
+			})
+			if err != nil {
+				t.Fatalf("seed %d: %v", seed, err)
+			}
+			if f.details > limit {
+				t.Fatalf("seed %d: fetched %d details with a limit of %d", seed, f.details, limit)
+			}
+			cursor = result.Cursor
+			progress := websync.Progress{CursorAt: cursor.At, BackfillNewestAt: cursor.BackfillNewestAt, BackfillResumeAt: cursor.BackfillResumeAt}
+			for id, updated := range f.updated {
+				at := timefmt.FormatUTC(time.Unix(updated, 0))
+				if (progress.Reached(at) || progress.Fetched(at)) && f.stored[id] != updated {
+					t.Fatalf("seed %d: %+v covers %s from %s, which was never fetched", seed, progress, id, at)
+				}
+			}
+			return result
+		}
+		for range 15 {
+			switch rng.Intn(6) {
+			case 0, 1, 2:
+				change()
+				continue
+			case 3:
+				if len(f.updated) > 1 {
+					remove()
+				}
+				continue
+			}
+			f.onDetail = nil
+			if rng.Intn(2) == 0 {
+				// Something else changes during the run, then the conversation being fetched does.
+				f.onDetail = func(id string) {
+					f.onDetail = nil
+					change()
+					touch(id)
+				}
+			}
+			run()
+		}
+		f.onDetail = nil
+		runs := 0
+		for result := run(); !result.NoChanges || len(result.Warnings) > 0; result = run() {
+			if runs++; runs > len(f.updated) {
+				t.Fatalf("seed %d: still fetching after %d runs with a limit of %d", seed, runs, limit)
+			}
+		}
+		if !maps.Equal(f.stored, f.updated) {
+			t.Fatalf("seed %d: stored %v, want %v", seed, f.stored, f.updated)
+		}
+	}
+}
+
+func TestFetchLiveFinishesWhenTheRestIsGone(t *testing.T) {
+	// The first run stopped at its limit after c1. What it left has been deleted since.
+	result, err := FetchLiveWithCursor(context.Background(), fakeStatusFetcher{
+		"https://chatgpt.com/backend-api/conversations?offset=0&limit=2&order=updated": {Status: 200, Body: []byte(`{"items":[{"id":"c1","update_time":1760000060}]}`)},
+	}, LiveOptions{MaxConversations: 1, PageSize: 2, BackfillNewestAt: "2025-10-09T08:54:20.000000000Z", BackfillResumeAt: "2025-10-09T08:53:20.000000000Z"})
+	if err != nil {
+		t.Fatalf("FetchLiveWithCursor: %v", err)
+	}
+	want := LiveCursor{Kind: "provider_updated_at", Value: "2025-10-09T08:54:20.000000000Z", At: "2025-10-09T08:54:20.000000000Z", CandidateCount: 1}
+	if !result.NoChanges || result.Cursor != want || len(result.Warnings) != 0 {
+		t.Fatalf("result = %+v, want no changes and the cursor at c1", result)
+	}
+}
+
+func TestFetchLiveCappedRunWithoutListTimesMovesNothing(t *testing.T) {
+	before := LiveCursor{Kind: "provider_updated_at", Value: "2025-10-09T08:00:00.000000000Z", At: "2025-10-09T08:00:00.000000000Z", BackfillNewestAt: "2025-10-09T10:00:00.000000000Z", BackfillResumeAt: "2025-10-09T09:00:00.000000000Z", CandidateCount: 1}
+	result, err := FetchLiveWithCursor(context.Background(), fakeStatusFetcher{
+		"https://chatgpt.com/backend-api/conversations?offset=0&limit=2&order=updated": {Status: 200, Body: []byte(`{"items":[{"id":"c1"},{"id":"c2"}]}`)},
+		"https://chatgpt.com/backend-api/conversation/c1":                              {Status: 200, Body: []byte(`{"id":"c1","update_time":1760009999,"mapping":{}}`)},
+	}, LiveOptions{MaxConversations: 1, PageSize: 2, CursorAfter: before.At, BackfillNewestAt: before.BackfillNewestAt, BackfillResumeAt: before.BackfillResumeAt})
+	if err != nil {
+		t.Fatalf("FetchLiveWithCursor: %v", err)
+	}
+	if result.Cursor != before {
+		t.Fatalf("cursor = %+v, want it unchanged: %+v", result.Cursor, before)
+	}
+	if len(result.Warnings) != 1 || !strings.Contains(result.Warnings[0], "--max-conversations") {
+		t.Fatalf("warnings = %q, want one that names the limit", result.Warnings)
+	}
+}
+
+func TestFetchLiveSeededRunLeavesTheCursor(t *testing.T) {
+	details := fakeStatusFetcher{
+		"https://chatgpt.com/backend-api/conversation/c-seed": {Status: 200, Body: []byte(`{"id":"c-seed","update_time":1760009999,"mapping":{}}`)},
+	}
+	for _, opts := range []LiveOptions{
+		{},
+		{CursorAfter: "2025-10-09T08:00:00.000000000Z"},
+		{CursorAfter: "2025-10-09T08:00:00.000000000Z", BackfillNewestAt: "2025-10-09T10:00:00.000000000Z", BackfillResumeAt: "2025-10-09T09:00:00.000000000Z"},
+	} {
+		opts.SeedConversationIDs = []string{"c-seed"}
+		result, err := FetchLiveWithCursor(context.Background(), details, opts)
+		if err != nil {
+			t.Fatalf("FetchLiveWithCursor seeded: %v", err)
+		}
+		got := result.Cursor
+		if got.At != opts.CursorAfter || got.BackfillNewestAt != opts.BackfillNewestAt || got.BackfillResumeAt != opts.BackfillResumeAt {
+			t.Fatalf("cursor after a seeded run = %+v, want it as loaded: %+v", got, opts)
+		}
 	}
 }
 

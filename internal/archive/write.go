@@ -249,8 +249,9 @@ func (a *Archive) UpdateSyncCursor(ctx context.Context, sourceKind string, curso
 
 func updateSyncCursorTx(ctx context.Context, tx *sql.Tx, sourceKind string, cursor SyncCursor, checkedAt string) error {
 	_, err := tx.ExecContext(ctx, `insert into sync_state (
-		source_kind, last_checked_at, cursor_kind, cursor_value, cursor_at, last_candidate_count, updated_at
-	) values (?, ?, ?, ?, nullif(?, ''), ?, ?)
+		source_kind, last_checked_at, cursor_kind, cursor_value, cursor_at,
+		backfill_newest_at, backfill_resume_at, last_candidate_count, updated_at
+	) values (?, ?, ?, ?, nullif(?, ''), nullif(?, ''), nullif(?, ''), ?, ?)
 	on conflict(source_kind) do update set
 		last_checked_at = excluded.last_checked_at,
 		cursor_kind = case
@@ -274,9 +275,12 @@ func updateSyncCursorTx(ctx context.Context, tx *sql.Tx, sourceKind string, curs
 				then sync_state.cursor_at
 			else excluded.cursor_at
 		end,
+		backfill_newest_at = excluded.backfill_newest_at,
+		backfill_resume_at = excluded.backfill_resume_at,
 		last_candidate_count = excluded.last_candidate_count,
 		updated_at = excluded.updated_at`,
-		sourceKind, checkedAt, cursor.Kind, cursor.Value, cursor.At, cursor.CandidateCount, checkedAt)
+		sourceKind, checkedAt, cursor.Kind, cursor.Value, cursor.At,
+		cursor.BackfillNewestAt, cursor.BackfillResumeAt, cursor.CandidateCount, checkedAt)
 	if err != nil {
 		return fmt.Errorf("update sync cursor: %w", err)
 	}

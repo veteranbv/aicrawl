@@ -6,7 +6,7 @@ import (
 	"fmt"
 )
 
-const Version = 3
+const Version = 4
 
 var migrationV1 = []string{
 	`create table if not exists providers (
@@ -173,6 +173,15 @@ var migrationV3 = []string{
 	`create index if not exists conversation_sync_status_status_idx on conversation_sync_status(source_kind, status, last_checked_at desc)`,
 }
 
+// migrationV4 adds the place where a live sync that stopped at its limit resumes. Earlier versions
+// moved the cursor past conversations they had not fetched, and nothing in the archive shows which.
+// Clearing those cursors makes the next runs go through the whole list once.
+var migrationV4 = []string{
+	`alter table sync_state add column backfill_newest_at text`,
+	`alter table sync_state add column backfill_resume_at text`,
+	`update sync_state set cursor_kind = '', cursor_value = '', cursor_at = null where cursor_kind = 'provider_updated_at'`,
+}
+
 func Migrate(ctx context.Context, db *sql.DB) error {
 	current, err := UserVersion(ctx, db)
 	if err != nil {
@@ -214,6 +223,8 @@ func migrationStatements(version int) []string {
 		return migrationV2
 	case 3:
 		return migrationV3
+	case 4:
+		return migrationV4
 	default:
 		return nil
 	}

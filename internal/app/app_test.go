@@ -9,10 +9,15 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/openclaw/aicrawl/internal/archive"
 	"github.com/openclaw/aicrawl/internal/schema"
@@ -1778,6 +1783,57 @@ func TestSyncWebLiveCDPImportsChatGPTAppCacheIDs(t *testing.T) {
 	}
 }
 
+func TestSyncWebCappedRunsReachEveryConversation(t *testing.T) {
+	for _, provider := range []string{"chatgpt", "claude"} {
+		t.Run(provider, func(t *testing.T) {
+			// Newest first: the last entry has the latest update.
+			feed := &fakeFeed{provider: provider, ids: []string{"c1", "c2", "c3", "c4", "c5"}}
+			sync, archived := feed.start(t)
+
+			first := sync("--max-conversations", "2")
+			feed.ids = append(feed.ids, "c6")
+			second := sync("--max-conversations", "2")
+			third := sync("--max-conversations", "50")
+			fourth := sync("--max-conversations", "50")
+
+			if got := archived(); got != "c1 c2 c3 c4 c5 c6" {
+				t.Fatalf("archived = %q, want every conversation", got)
+			}
+			if len(feed.details) != 6 {
+				t.Fatalf("fetched details %v, want each conversation once", feed.details)
+			}
+			for i, stats := range []archive.ImportStats{first, second, third, fourth} {
+				wantConversations, wantWarnings := []int{2, 2, 2, 0}[i], []int{1, 1, 0, 0}[i]
+				if stats.Conversations != wantConversations || len(stats.Warnings) != wantWarnings {
+					t.Fatalf("run %d = %+v, want %d conversations and %d warnings", i+1, stats, wantConversations, wantWarnings)
+				}
+			}
+			if !strings.Contains(first.Warnings[0], "--max-conversations") {
+				t.Fatalf("warning = %q, want it to name the limit", first.Warnings[0])
+			}
+		})
+	}
+}
+
+func TestSyncWebAppCacheRunDoesNotHideOtherConversations(t *testing.T) {
+	feed := &fakeFeed{provider: "chatgpt", ids: []string{"cached-id-1", "cached-id-2", "cached-id-3", "cached-id-4"}}
+	sync, archived := feed.start(t)
+	cacheDir := filepath.Join(t.TempDir(), "conversations-v3-account")
+	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
+		t.Fatalf("create cache dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(cacheDir, "cached-id-4.data"), []byte("opaque native app cache body"), 0o600); err != nil {
+		t.Fatalf("write cache id file: %v", err)
+	}
+	if stats := sync("--chatgpt-app-cache", filepath.Dir(cacheDir)); stats.Conversations != 1 {
+		t.Fatalf("app cache run = %+v, want one conversation", stats)
+	}
+	sync()
+	if got := archived(); got != "cached-id-1 cached-id-2 cached-id-3 cached-id-4" {
+		t.Fatalf("archived = %q, want every conversation", got)
+	}
+}
+
 func TestSyncWebDryRunReportsChatGPTAppCacheIDsWithoutCreatingArchive(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -2128,6 +2184,133 @@ func newFakeChatGPTCDPServer(t *testing.T) *httptest.Server {
 	}))
 	wsURL = "ws" + strings.TrimPrefix(server.URL, "http") + "/devtools/page/1"
 	return server
+}
+
+// fakeFeed is a provider account behind a fake browser. ids are ordered by update time, oldest first.
+type fakeFeed struct {
+	provider string
+	ids      []string
+	details  []string
+}
+
+var fetchedURL = regexp.MustCompile(`await fetch\(("https://[^"]*")`)
+
+func (f *fakeFeed) respond(expression string) string {
+	match := fetchedURL.FindStringSubmatch(expression)
+	var requestURL string
+	if match == nil || json.Unmarshal([]byte(match[1]), &requestURL) != nil {
+		return ""
+	}
+	parsed, err := url.Parse(requestURL)
+	if err != nil {
+		return ""
+	}
+	body := func(id string) string {
+		at := 1760000000
+		for i := range f.ids {
+			if f.ids[i] == id {
+				at += i
+			}
+		}
+		if f.provider == "claude" {
+			return fmt.Sprintf(`{"uuid":%q,"updated_at":%q,"chat_messages":[{"uuid":"m-%s","sender":"human","text":"hello"}]}`, id, time.Unix(int64(at), 0).UTC().Format(time.RFC3339), id)
+		}
+		return fmt.Sprintf(`{"id":%q,"update_time":%d,"mapping":{"n":{"id":"n","message":{"author":{"role":"user"},"content":{"parts":["hello"]}}}}}`, id, at)
+	}
+	switch last := path.Base(parsed.Path); last {
+	case "organizations":
+		return `[{"uuid":"org-1"}]`
+	case "conversations", "chat_conversations":
+		offset, _ := strconv.Atoi(parsed.Query().Get("offset"))
+		limit, _ := strconv.Atoi(parsed.Query().Get("limit"))
+		items := []string{}
+		for i := len(f.ids) - 1 - offset; i >= 0 && len(items) < limit; i-- {
+			items = append(items, body(f.ids[i]))
+		}
+		return `{"conversations":[` + strings.Join(items, ",") + `]}`
+	default:
+		f.details = append(f.details, last)
+		return body(last)
+	}
+}
+
+// start gives the test its own home. sync runs "sync web" against the feed, and archived lists the
+// conversations in the archive.
+func (f *fakeFeed) start(t *testing.T) (sync func(args ...string) archive.ImportStats, archived func() string) {
+	t.Helper()
+	home := t.TempDir()
+	dataHome := filepath.Join(home, ".local", "share")
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	t.Setenv("XDG_DATA_HOME", dataHome)
+	pageURL := map[string]string{"chatgpt": "https://chatgpt.com/", "claude": "https://claude.ai/"}[f.provider]
+
+	var wsURL string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/json/list" {
+			_ = json.NewEncoder(w).Encode([]map[string]any{{"type": "page", "url": pageURL, "webSocketDebuggerUrl": wsURL}})
+			return
+		}
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Errorf("accept websocket: %v", err)
+			return
+		}
+		defer conn.Close(websocket.StatusNormalClosure, "")
+		for {
+			_, data, err := conn.Read(context.Background())
+			if err != nil {
+				return
+			}
+			var cmd struct {
+				ID     int `json:"id"`
+				Params struct {
+					Expression string `json:"expression"`
+				} `json:"params"`
+			}
+			if err := json.Unmarshal(data, &cmd); err != nil {
+				t.Errorf("decode command: %v", err)
+				return
+			}
+			value := map[string]any{"status": 200, "url": pageURL, "text": f.respond(cmd.Params.Expression)}
+			data, _ = json.Marshal(map[string]any{"id": cmd.ID, "result": map[string]any{"result": map[string]any{"type": "object", "value": value}}})
+			if err := conn.Write(context.Background(), websocket.MessageText, data); err != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(server.Close)
+	wsURL = "ws" + strings.TrimPrefix(server.URL, "http") + "/devtools/page/1"
+
+	sync = func(args ...string) archive.ImportStats {
+		t.Helper()
+		var stdout bytes.Buffer
+		cli := New()
+		cli.stdout = &stdout
+		if err := cli.Run(context.Background(), append([]string{"sync", "web", "--provider", f.provider, "--cdp-url", server.URL, "--json"}, args...)); err != nil {
+			t.Fatalf("sync web %v: %v", args, err)
+		}
+		var stats archive.ImportStats
+		if err := json.Unmarshal(stdout.Bytes(), &stats); err != nil {
+			t.Fatalf("decode sync stats: %v", err)
+		}
+		return stats
+	}
+	archived = func() string {
+		t.Helper()
+		db, err := sql.Open("sqlite", filepath.Join(dataHome, "aicrawl", "aicrawl.db"))
+		if err != nil {
+			t.Fatalf("open sqlite: %v", err)
+		}
+		defer db.Close()
+		var ids sql.NullString
+		if err := db.QueryRow(`select group_concat(raw_id, ' ') from (select raw_id from conversations order by raw_id)`).Scan(&ids); err != nil {
+			t.Fatalf("list archived conversations: %v", err)
+		}
+		return ids.String
+	}
+	return sync, archived
 }
 
 func newFakeChatGPTCDPServerWithMissingDetail(t *testing.T) *httptest.Server {

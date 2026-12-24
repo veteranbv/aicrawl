@@ -92,6 +92,8 @@ type SyncState struct {
 	CursorKind        string `json:"cursor_kind,omitempty"`
 	CursorValue       string `json:"cursor_value,omitempty"`
 	CursorAt          string `json:"cursor_at,omitempty"`
+	BackfillNewestAt  string `json:"backfill_newest_at,omitempty"`
+	BackfillResumeAt  string `json:"backfill_resume_at,omitempty"`
 	CandidateCount    int64  `json:"candidate_count,omitempty"`
 	ConversationCount int64  `json:"conversation_count"`
 	MessageCount      int64  `json:"message_count"`
@@ -99,10 +101,12 @@ type SyncState struct {
 }
 
 type SyncCursor struct {
-	Kind           string
-	Value          string
-	At             string
-	CandidateCount int64
+	Kind             string
+	Value            string
+	At               string
+	BackfillNewestAt string
+	BackfillResumeAt string
+	CandidateCount   int64
 }
 
 type ConversationSyncStatus struct {

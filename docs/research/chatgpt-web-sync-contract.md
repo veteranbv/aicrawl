@@ -34,7 +34,7 @@ Accepted detail shapes:
 - wrapper object with `conversation.mapping`
 - wrapper object with `data.mapping`
 
-The fetched detail batch is imported through the existing ChatGPT web parser, which expects the ChatGPT conversation graph shape and preserves raw payloads. When list or detail payloads expose timestamps, live sync records a `provider_updated_at` cursor and later skips list candidates at or before that cursor. If nothing new is found, sync updates `last_checked_at` without fetching detail payloads or writing archive rows.
+The fetched detail batch is imported through the existing ChatGPT web parser, which expects the ChatGPT conversation graph shape and preserves raw payloads. When list payloads expose timestamps, live sync records a `provider_updated_at` cursor and later skips list candidates at or before that cursor. A run that stops at `--max-conversations` keeps the cursor and records where the next run continues. Detail timestamps are not used for the cursor. If nothing new is found, sync updates `last_checked_at` without fetching detail payloads or writing archive rows.
 
 Conversation detail responses with 403, 404, or 410 are skipped and recorded in `conversation_sync_status` as `inaccessible` with the provider HTTP status. Successful imports record the conversation status as `seen`. Neither status path deletes existing archive rows.
 
