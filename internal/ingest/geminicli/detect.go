@@ -3,10 +3,14 @@ package geminicli
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/openclaw/aicrawl/internal/archive"
+	"github.com/openclaw/aicrawl/internal/ingest/localtext"
 )
 
 // IsSessionFile reports whether a file is a Gemini CLI session. A file that has the name of a
@@ -28,6 +32,34 @@ func IsSessionFile(path string) bool {
 		return false // empty
 	}
 	return found || err != nil && named
+}
+
+// CheckNewerCopy returns an error for a .json session that Gemini CLI has copied to a .jsonl file to
+// go on with it. The old file must not be imported then, because it would bring back older texts. If
+// the copy does not have all the messages, both files are needed and there is no error.
+func CheckNewerCopy(path string) error {
+	if !strings.EqualFold(filepath.Ext(path), ".json") {
+		return nil
+	}
+	file, err := os.Open(path + "l")
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+	log, err := readSessionLog(file)
+	if err != nil {
+		return nil
+	}
+	old, _, err := parseFile(path)
+	if err != nil || old.RawID != localtext.StringField(log.metadata, "sessionId") {
+		return nil
+	}
+	for _, message := range old.Messages {
+		if log.byID[message.RawID] == nil {
+			return nil
+		}
+	}
+	return fmt.Errorf("the session has a newer .jsonl copy: %w", archive.ErrNoImportable)
 }
 
 // hasSessionKeys looks at the first JSON value. It stops as soon as it has seen the keys, so that

@@ -284,6 +284,8 @@ func (a *Archive) conversationMessages(ctx context.Context, conversationID, path
 		}
 		if currentCount > 0 {
 			where += " and is_current_path = 1"
+		} else {
+			where += " and is_path_known = 0"
 		}
 	}
 	rows, err := a.DB().QueryContext(ctx, `select id, provider, conversation_id, raw_id, coalesce(parent_id, ''),
@@ -524,7 +526,7 @@ func searchWhere(opts SearchOptions) (string, []any, error) {
 	}
 	switch opts.PathMode {
 	case "", "current":
-		where = append(where, `(m.is_current_path = 1 or not exists (
+		where = append(where, `(m.is_current_path = 1 or m.is_path_known = 0 and not exists (
 			select 1 from messages current_path
 			where current_path.conversation_id = m.conversation_id and current_path.is_current_path = 1
 		))`)

@@ -9,7 +9,7 @@ This contract comes from the source of Gemini CLI v0.39.0 and v0.74.1 (`packages
 Sessions are stored under `~/.gemini/tmp/<project>/chats`:
 
 - `session-<time>-<id>.jsonl`: a session, since v0.39.0.
-- `session-<time>-<id>.json`: an older session, one JSON object with `sessionId` and `messages`. When Gemini CLI resumes it, it writes a `.jsonl` file with the same session ID and leaves the old file. The importer reads the `.json` first, so the newer copy wins.
+- `session-<time>-<id>.json`: an older session, one JSON object with `sessionId` and `messages`. When Gemini CLI resumes it, it copies the session to a `.jsonl` file with the same name and leaves the old file. A directory import skips the old file with a warning. If the copy lacks one of its messages, it imports both, the old one first.
 - `<parent session>/<session>.jsonl`: a subagent session. It is archived as its own conversation.
 
 A `.json` file counts as a session if it has a `sessionId` and `messages`. A `.jsonl` file counts if its first line has a `sessionId` and either a `projectHash` or a file name that starts with `session-`. A file named `session-*` that cannot be decoded is reported as failed.

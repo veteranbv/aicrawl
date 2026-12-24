@@ -202,3 +202,38 @@ func TestIsSessionFile(t *testing.T) {
 		t.Error("an unreadable file must count as a session only if it has the name of one")
 	}
 }
+
+func TestCheckNewerCopy(t *testing.T) {
+	const old = `{"sessionId":"s","messages":[{"id":"a","type":"user","content":"a"},{"id":"b","type":"user","content":"b"}]}`
+	all := []string{header, message("a", "new"), message("b"), message("c")}
+	cases := []struct {
+		name, old string
+		log       []string
+		want      bool
+	}{
+		{"complete copy", old, all, true},
+		{"copy with undone messages", old, append(slices.Clone(all), `{"$rewindTo":"a"}`), true},
+		{"copy without the last message", old, []string{header, message("a")}, false},
+		{"copy without a header", old, all[1:], false},
+		{"another session", strings.Replace(old, `"s"`, `"other"`, 1), all, false},
+		{"damaged old file", old[:40], all, false},
+		{"no copy", old, nil, false},
+	}
+	for _, tc := range cases {
+		path := filepath.Join(t.TempDir(), "session-1.json")
+		if err := os.WriteFile(path, []byte(tc.old), 0o600); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+		if tc.log != nil {
+			if err := os.WriteFile(path+"l", []byte(strings.Join(tc.log, "\n")), 0o600); err != nil {
+				t.Fatalf("write: %v", err)
+			}
+		}
+		if err := CheckNewerCopy(path); errors.Is(err, archive.ErrNoImportable) != tc.want || (err != nil) != tc.want {
+			t.Errorf("%s: %v, want newer copy %t", tc.name, err, tc.want)
+		}
+		if err := CheckNewerCopy(path + "l"); err != nil {
+			t.Errorf("%s: the copy itself: %v", tc.name, err)
+		}
+	}
+}

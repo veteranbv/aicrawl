@@ -31,7 +31,7 @@ type importDirectoryStats struct {
 	failures sourceFailures
 }
 
-// importSource is one file to import, or a folder that could not be read.
+// importSource is one file to import. If err is set, the file or folder cannot or need not be read.
 type importSource struct {
 	path string
 	err  error
@@ -184,7 +184,11 @@ func discoverImportSources(root, provider string) ([]importSource, error) {
 			return nil
 		}
 		if matchesImportSourceFile(path, provider) {
-			sources = append(sources, importSource{path: path})
+			source := importSource{path: path}
+			if provider == "gemini" {
+				source.err = geminicli.CheckNewerCopy(path)
+			}
+			sources = append(sources, source)
 		}
 		return nil
 	})
