@@ -171,6 +171,8 @@ func normalizeRole(role string) string {
 	switch role {
 	case "user", "assistant", "system", "developer", "tool":
 		return role
+	case "toolResult":
+		return "tool"
 	default:
 		return "unknown"
 	}
