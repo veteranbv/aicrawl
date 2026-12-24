@@ -1,6 +1,7 @@
 package geminicli
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -22,6 +23,9 @@ func TestStreamFileParsesGeminiSession(t *testing.T) {
 	}
 	if len(conversations) != 1 || len(conversations[0].Messages) != 3 {
 		t.Fatalf("conversations = %+v, want one conversation with three messages", conversations)
+	}
+	if data, err := os.ReadFile(fixture); err != nil || string(conversations[0].RawPayload) != string(data) {
+		t.Fatalf("raw payload is not the file, %v", err)
 	}
 	if conversations[0].Messages[2].Role != "assistant" {
 		t.Fatalf("Gemini role = %q, want assistant", conversations[0].Messages[2].Role)

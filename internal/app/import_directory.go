@@ -2,10 +2,8 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -13,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/openclaw/aicrawl/internal/archive"
+	"github.com/openclaw/aicrawl/internal/ingest/geminicli"
 )
 
 type importDirectoryStats struct {
@@ -215,7 +214,7 @@ func matchesImportSourceFile(path, provider string) bool {
 	case "openclaw", "codex", "claude-code":
 		return ext == ".jsonl"
 	case "gemini":
-		return ext == ".json" && looksLikeGeminiSessionFile(path)
+		return geminicli.IsSessionFile(path)
 	case "cursor":
 		return name == "store.db" || name == "state.vscdb"
 	case "hermes":
@@ -223,25 +222,4 @@ func matchesImportSourceFile(path, provider string) bool {
 	default:
 		return false
 	}
-}
-
-func looksLikeGeminiSessionFile(path string) bool {
-	file, err := os.Open(path)
-	if err != nil {
-		return false
-	}
-	defer file.Close()
-	var object map[string]json.RawMessage
-	if err := json.NewDecoder(io.LimitReader(file, 16<<20)).Decode(&object); err != nil {
-		return false
-	}
-	if _, ok := object["sessionId"]; !ok {
-		return false
-	}
-	rawMessages, ok := object["messages"]
-	if !ok {
-		return false
-	}
-	var messages []json.RawMessage
-	return json.Unmarshal(rawMessages, &messages) == nil
 }

@@ -29,7 +29,7 @@ internal/ingest/
   chatgptexport/          official ChatGPT export parser
   openclawjsonl/          OpenClaw session JSONL parser
   codexjsonl/             Codex rollout JSONL parser
-  geminicli/              Gemini CLI session JSON parser
+  geminicli/              Gemini CLI session JSON and JSONL parser
   claudecodejsonl/        Claude Code project JSONL parser
   cursorstore/            Cursor store.db/state.vscdb SQLite parser
   hermessession/          Hermes state.db and session JSON/JSONL parser
