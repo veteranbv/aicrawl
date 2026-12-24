@@ -312,6 +312,10 @@ func TestErrorsOfScheduledCommandsAreSafeToLog(t *testing.T) {
 	writeSource(t, filepath.Join(folder, "private-name.jsonl"), "{\"a\":\"private text")
 	writeSource(t, filepath.Join(folder, "unreadable-private-name.jsonl"), syntheticSession("one"))
 	makeUnreadable(t, filepath.Join(folder, "unreadable-private-name.jsonl"), 0o600)
+	store := filepath.Join(t.TempDir(), "private-name.db")
+	writeSource(t, store, "synthetic")
+	writeSource(t, store+"-wal", "synthetic")
+	makeUnreadable(t, store+"-wal", 0o600)
 	server := httptest.NewServer(http.NotFoundHandler())
 	defer server.Close()
 	host := strings.TrimPrefix(server.URL, "http://")
@@ -319,6 +323,7 @@ func TestErrorsOfScheduledCommandsAreSafeToLog(t *testing.T) {
 		{"import", filepath.Join(folder, "missing-private-name.json"), "--provider", "chatgpt"},
 		{"import", filepath.Join(folder, "private-name.jsonl"), "--provider", "codex"},
 		{"import", filepath.Join(folder, "unreadable-private-name.jsonl"), "--provider", "claude-code"},
+		{"import", store, "--provider", "hermes"},
 		{"import", folder, "--provider", "codex"},
 		{"sync", "web", "--provider", "chatgpt", "--cdp-url", "ws://user:private-password@" + host + "/devtools/page/x?token=private-token"},
 		{"sync", "web", "--provider", "chatgpt", "--cdp-url", "ws://127.0.0.1:1/devtools/page/x?token=private-token"},
@@ -336,6 +341,9 @@ func TestErrorsOfScheduledCommandsAreSafeToLog(t *testing.T) {
 	other := &os.PathError{Op: "open", Path: "/archive", Err: os.ErrPermission}
 	if err := withoutSourceName(other, "/source"); err.Error() != other.Error() {
 		t.Fatalf("error about another file = %q, want %q", err, other)
+	}
+	if _, err := runCLI(t, "import", store, "--provider", "hermes"); !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), "source-wal: permission denied") {
+		t.Fatalf("unreadable write-ahead log: %v, want the reason", err)
 	}
 	var sourceErr *archive.SourceError
 	if _, err := runCLI(t, "import", filepath.Join(folder, "private-name.jsonl"), "--provider", "codex"); !errors.As(err, &sourceErr) {

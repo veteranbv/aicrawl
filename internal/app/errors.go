@@ -40,7 +40,8 @@ func ExitCode(err error) int {
 	return 1
 }
 
-// namelessSourceError hides the path of a source, because the errors of scheduled imports are logged.
+// namelessSourceError hides the path of a source and of its SQLite write-ahead log, because the errors
+// of scheduled imports are logged.
 type namelessSourceError struct {
 	error
 	path string
@@ -56,8 +57,8 @@ func withoutSourceName(err error, path string) error {
 func (e namelessSourceError) Error() string {
 	text := e.error.Error()
 	var pathErr *fs.PathError
-	if errors.As(e.error, &pathErr) && pathErr.Path == e.path {
-		nameless := fs.PathError{Op: pathErr.Op, Path: "source", Err: pathErr.Err}
+	if errors.As(e.error, &pathErr) && (pathErr.Path == e.path || pathErr.Path == e.path+"-wal") {
+		nameless := fs.PathError{Op: pathErr.Op, Path: "source" + strings.TrimPrefix(pathErr.Path, e.path), Err: pathErr.Err}
 		text = strings.ReplaceAll(text, pathErr.Error(), nameless.Error())
 	}
 	return text
