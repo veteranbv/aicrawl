@@ -115,6 +115,9 @@ jobs:
           else
             python3 formal/tla/check_spec_drift.py --repo . --strict --format text
           fi
+      - name: Test the TLC runner
+        shell: bash
+        run: python3 formal/tla/test_run_tlc.py
       - name: Set up Java for TLA+ model checking
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
