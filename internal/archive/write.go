@@ -519,6 +519,9 @@ func upsertConversation(ctx context.Context, tx *sql.Tx, sourceKind, importID, n
 			return fmt.Errorf("clear the current path of conversation %s: %w", conversation.ID, err)
 		}
 	}
+	if err := takeBack(ctx, tx, importID, now, conversation); err != nil {
+		return err
+	}
 	if err := refreshConversationMessageCount(ctx, tx, conversation.ID); err != nil {
 		return err
 	}

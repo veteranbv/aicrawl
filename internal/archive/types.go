@@ -13,6 +13,7 @@ type Conversation struct {
 	Messages      []Message
 	Edges         []MessageEdge
 	Attachments   []Attachment
+	Misfiled      *Misfiled
 }
 
 type Message struct {

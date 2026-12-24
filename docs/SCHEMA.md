@@ -12,9 +12,9 @@
 - Migration v4 adds the backfill columns to `sync_state` and clears existing `provider_updated_at` cursors once. Older versions moved the cursor past conversations that `--max-conversations` or an app cache sync had left out, so the next live syncs go through the whole list again. Archived rows are kept.
 - Migration v5 repairs what earlier versions stored wrongly. It runs once, in one transaction, and removes no message text.
   - From the archive itself: the text, parents, edges, and path of Claude messages, the role of OpenClaw tool results, and Claude Code subagents that were stored as part of the session that started them.
-  - From the source files: it clears `completed_at` for Codex, Claude Code, Cursor, and Hermes imports, so the next import reads each file once more. That restores Codex sessions that a fork had replaced and dates that were missing. If a file is gone, its conversations stay as they are.
-  - It clears the update time of a Codex conversation if one of its messages has more than one version, because that time can come from a fork. The next import of the file sets it again.
-  - The lines that a fork added stay in the original session too, because nothing in the archive tells them apart.
+  - From the source files: it clears `completed_at` for Codex, Claude Code, Cursor, and Hermes imports, so the next import reads each file once more. That brings back missing dates, and separates forked Codex sessions from the session that they were stored in. The import of a fork takes its lines out of that session and restores the messages that they had replaced, from `message_versions` if the file of the session is gone.
+  - If the file of a fork is gone, its lines stay in the session. If a Cursor or Hermes file is gone, its dates stay missing.
+  - It clears the update time of a Codex conversation that has a message with more than one version, or a start time after its first message, because that time can come from a fork. The next import of the file sets it again.
 - Read-write opens run migrations. Commands that start together can do this safely: each step reads the version again once it holds the write lock.
 - Read-only opens verify that the database is not newer than the binary.
 - Stored timestamps use fixed-width UTC text with nanosecond precision so SQLite text ordering matches chronological ordering.

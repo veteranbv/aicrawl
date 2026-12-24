@@ -61,15 +61,19 @@ var migrationV5 = []string{
 		where id in (select session_id from moved_messages)`,
 	`update conversations set message_count = (select count(*) from messages where conversation_id = conversations.id)
 		where id in (select session_id from moved_messages union select subagent_id from moved_messages)`,
+	`delete from conversation_sync_status where conversation_id in (
+		select id from conversations where message_count = 0 and id in (select session_id from moved_messages))`,
 	`delete from conversations where message_count = 0 and id in (select session_id from moved_messages)`,
 	`drop table moved_messages`,
 
 	// A forked Codex session was stored as the session it was forked from, line by line. A line of a
-	// session file never changes, so a message with two versions shows where that happened. The update
-	// time can be the one of the fork. It would keep the import from putting the text back.
+	// session file never changes, so a message with two versions shows where that happened. So does a
+	// start time after the first message. The update time can be the one of the fork, and would keep the
+	// import from putting the text back. The import of the fork takes its lines back, see archive.Misfiled.
 	`update conversations set updated_at = null where id in (
 		select m.conversation_id from messages m join message_versions v on v.message_id = m.id
-		where m.provider = 'codex' group by m.id having count(*) > 1)`,
+		where m.provider = 'codex' group by m.id having count(*) > 1)
+		or provider = 'codex' and created_at > (select min(created_at) from messages where conversation_id = conversations.id)`,
 
 	// The files have the sessions that Codex forks replaced, the dates that Cursor and Hermes imports
 	// dropped, and the first line of Claude Code sessions.

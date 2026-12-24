@@ -44,6 +44,7 @@ func parseReader(r io.Reader, fallbackID string) (archive.Conversation, []string
 	var createdAt string
 	var rawConversation json.RawMessage
 	identified := false
+	lastID := ""
 	var messages []archive.Message
 	warnings := []string{}
 	for ordinal := 0; ; ordinal++ {
@@ -67,14 +68,18 @@ func parseReader(r io.Reader, fallbackID string) (archive.Conversation, []string
 		}
 		eventType := localtext.StringField(object, "type")
 		if eventType == "session_meta" {
+			var payload map[string]json.RawMessage
+			_ = json.Unmarshal(object["payload"], &payload)
+			id := localtext.StringField(payload, "id")
+			if id != "" {
+				lastID = id
+			}
 			// The first one is of this session. A fork can have a copy of the one of the session it
 			// was forked from after it.
 			if identified {
 				continue
 			}
-			var payload map[string]json.RawMessage
-			_ = json.Unmarshal(object["payload"], &payload)
-			if id := localtext.StringField(payload, "id"); id != "" {
+			if id != "" {
 				rawID = id
 				title = "Codex session " + id
 				identified = true
@@ -102,6 +107,13 @@ func parseReader(r io.Reader, fallbackID string) (archive.Conversation, []string
 	if len(rawConversation) == 0 {
 		rawConversation = []byte(`{}`)
 	}
+	var misfiled *archive.Misfiled
+	if lastID != "" && lastID != rawID {
+		// Versions before schema 5 took the last session_meta for the one of this session.
+		misfiled = &archive.Misfiled{ConversationID: Provider + ":" + lastID, Parse: func(raw []byte, ordinal int) (archive.Message, bool) {
+			return parseResponseItem(localtext.Object(raw), lastID, ordinal, raw)
+		}}
+	}
 	return archive.Conversation{
 		ID:         conversationID,
 		Provider:   Provider,
@@ -111,6 +123,7 @@ func parseReader(r io.Reader, fallbackID string) (archive.Conversation, []string
 		UpdatedAt:  messages[len(messages)-1].CreatedAt,
 		RawPayload: rawConversation,
 		Messages:   messages,
+		Misfiled:   misfiled,
 	}, warnings, nil
 }
 

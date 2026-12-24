@@ -65,6 +65,7 @@ func archivedRows(t *testing.T) []string {
 		`select 'version', message_id, content_hash, text, raw_payload from message_versions`,
 		`select 'attachment', id, message_id, text from attachments`,
 		`select 'search', message_id, conversation_id, provider, role, body from messages_fts`,
+		`select 'status', source_kind, provider, raw_id, conversation_id, status from conversation_sync_status`,
 		`select 'broken link', "table", parent from pragma_foreign_key_check`,
 	} {
 		rows, err := ar.DB().Query(query)
@@ -162,9 +163,9 @@ func TestUpgradeToV5RepairsTheArchive(t *testing.T) {
 		"openclaw tool output": {"openclaw", []source{{toolOutput, func(conversation *archive.Conversation) {
 			conversation.Messages[1].Role = "unknown"
 		}}}, nil},
-		"claude code session, then its subagent": {"claude-code", []source{{fixture("claude-code-session.fixture.jsonl"), none}, {fixture("claude-code-subagent.fixture.jsonl"), oldSubagent}}, []string{"payload"}},
-		"claude code subagent, then its session": {"claude-code", []source{{fixture("claude-code-subagent.fixture.jsonl"), oldSubagent}, {fixture("claude-code-session.fixture.jsonl"), none}}, []string{"payload"}},
-		"claude code subagent alone":             {"claude-code", []source{{fixture("claude-code-subagent.fixture.jsonl"), oldSubagent}}, []string{"payload"}},
+		"claude code session, then its subagent": {"claude-code", []source{{fixture("claude-code-session.fixture.jsonl"), none}, {fixture("claude-code-subagent.fixture.jsonl"), oldSubagent}}, []string{"payload", "status"}},
+		"claude code subagent, then its session": {"claude-code", []source{{fixture("claude-code-subagent.fixture.jsonl"), oldSubagent}, {fixture("claude-code-session.fixture.jsonl"), none}}, []string{"payload", "status"}},
+		"claude code subagent alone":             {"claude-code", []source{{fixture("claude-code-subagent.fixture.jsonl"), oldSubagent}}, []string{"payload", "status"}},
 		"cursor dates":                           {"cursor", []source{{cursorStore, withoutDates}}, []string{"conversation", "message"}},
 		"hermes dates":                           {"hermes", []source{{fixture("hermes-session.fixture.json"), withoutDates}}, []string{"conversation", "message"}},
 	} {
@@ -205,58 +206,135 @@ func without(rows, kinds []string) []string {
 	})
 }
 
-// The fork wrote its lines over those of the session, and its update time is the later one.
-func TestUpgradeToV5RestoresASessionThatItsForkReplaced(t *testing.T) {
-	useTemporaryHome(t)
-	root := t.TempDir()
-	session := copyCodexFixture(t, codexSession, filepath.Join(root, "1.jsonl"))
-	fork := copyCodexFixture(t, codexFork, filepath.Join(root, "2.jsonl"))
-	other := filepath.Join(t.TempDir(), "other.jsonl")
-	writeSource(t, other, `{"timestamp":"2025-10-10T08:00:00Z","type":"session_meta","payload":{"id":"other","timestamp":"2025-10-10T08:00:00Z"}}
-{"timestamp":"2025-10-10T08:00:01Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"other phrase"}]}}
-`)
-	mustRunCLI(t, "import", session, "--provider", "codex")
-	mustRunCLI(t, "import", other, "--provider", "codex")
-	importOldWay(t, fork, "codex", func(conversation *archive.Conversation) {
-		id := conversation.ID
-		conversation.ID, conversation.RawID = "codex:codex-session-1", "codex-session-1"
-		for i := range conversation.Messages {
-			message := &conversation.Messages[i]
-			message.ConversationID, message.ID = conversation.ID, strings.Replace(message.ID, id, conversation.ID, 1)
-		}
-	})
-	updated := func(id string) (at string) {
-		t.Helper()
-		if err := openTestArchive(t).DB().QueryRow(`select coalesce(updated_at, '') from conversations where id = ?`, id).Scan(&at); err != nil {
-			t.Fatalf("read update time: %v", err)
-		}
-		return at
+// storeForkAsItsSession does what earlier versions did with a forked Codex session.
+func storeForkAsItsSession(conversation *archive.Conversation) {
+	if conversation.Misfiled == nil {
+		return
 	}
-	if got := updated("codex:codex-session-1"); got != "" {
-		t.Errorf("update time of the damaged session = %q, want none, because it can be the one of the fork", got)
+	id := conversation.ID
+	conversation.ID, conversation.Misfiled = conversation.Misfiled.ConversationID, nil
+	conversation.RawID = strings.TrimPrefix(conversation.ID, "codex:")
+	conversation.Title = "Codex session " + conversation.RawID
+	for i := range conversation.Messages {
+		message := &conversation.Messages[i]
+		message.ConversationID, message.ID = conversation.ID, strings.Replace(message.ID, id, conversation.ID, 1)
 	}
-	if got := updated("codex:other"); got != "2025-10-10T08:00:01.000000000Z" {
-		t.Errorf("update time of another session = %q, want it unchanged", got)
-	}
+}
 
-	mustRunCLI(t, "import", root, "--provider", "codex")
-	if got := archivedConversations(t); got != 3 {
-		t.Errorf("archived conversations = %d, want the session, its fork and the other session", got)
+func TestUpgradeToV5TakesAForkOutOfItsSession(t *testing.T) {
+	root := t.TempDir()
+	session := copyCodexFixture(t, codexSession, filepath.Join(root, "session.jsonl"))
+	fork := copyCodexFixture(t, codexFork, filepath.Join(root, "fork.jsonl"))
+	line := func(format string, values ...any) string { return fmt.Sprintf(format, values...) + "\n" }
+	meta := func(at, id string) string {
+		return line(`{"timestamp":%q,"type":"session_meta","payload":{"id":%q}}`, at, id)
 	}
-	messages := codexMessages(t, "codex-session-1")
-	for _, want := range []string{"codex jsonl fixture user phrase", "codex jsonl fixture assistant phrase"} {
-		if !strings.Contains(messages, want) {
-			t.Errorf("session = %q, want %q", messages, want)
-		}
+	message := func(at, role, text string) string {
+		return line(`{"timestamp":%q,"type":"response_item","payload":{"type":"message","role":%q,"content":[{"type":"input_text","text":%q}]}}`, at, role, text)
 	}
-	if messages := codexMessages(t, "codex-session-2"); strings.Count(messages, "\n") != 3 {
-		t.Errorf("fork = %q, want its three messages", messages)
+	// This fork is longer than the first one and has other roles at the lines of the session.
+	second := filepath.Join(root, "second.jsonl")
+	writeSource(t, second, meta("2025-10-10T08:00:00Z", "codex-session-3")+meta("2025-10-10T08:00:00Z", "codex-session-1")+
+		message("2025-10-10T08:00:00Z", "user", "codex jsonl fixture user phrase")+message("2025-10-10T08:00:01Z", "developer", "second fork line four")+
+		message("2025-10-10T08:00:02Z", "user", "second fork line five")+message("2025-10-10T08:00:03Z", "assistant", "second fork line six"))
+	// It has no message at a line where the session has one.
+	apart := filepath.Join(root, "apart.jsonl")
+	writeSource(t, apart, meta("2025-10-11T08:00:00Z", "codex-session-4")+meta("2025-10-11T08:00:00Z", "codex-session-1")+
+		message("2025-10-11T08:00:01Z", "user", "apart line three"))
+	forkOfFork := filepath.Join(root, "fork-of-fork.jsonl")
+	writeSource(t, forkOfFork, meta("2025-10-13T08:00:00Z", "codex-session-5")+meta("2025-10-13T08:00:00Z", "codex-session-2")+meta("2025-10-13T08:00:00Z", "codex-session-1")+
+		message("2025-10-13T08:00:01Z", "user", "fork of a fork"))
+	other := filepath.Join(root, "other.jsonl")
+	writeSource(t, other, meta("2025-10-12T08:00:00Z", "other")+message("2025-10-12T08:00:01Z", "user", "other phrase"))
+
+	for name, tc := range map[string]struct {
+		before, after []string
+		later         []string // rows that nothing can restore without the file of the session
+	}{
+		"session, then fork":                 {[]string{session, fork, other}, []string{session, fork}, nil},
+		"fork, then session":                 {[]string{fork, session, other}, []string{fork, session}, nil},
+		"read again in the other order":      {[]string{session, fork, other}, []string{fork, session}, nil},
+		"read again in the other order, too": {[]string{fork, session, other}, []string{session, fork}, nil},
+		"two forks":                          {[]string{session, fork, second}, []string{session, fork, second}, nil},
+		"two forks, session last":            {[]string{second, session, fork}, []string{fork, second, session}, nil},
+		"two forks, session in the middle":   {[]string{fork, second, session}, []string{second, session, fork}, nil},
+		"fork of a fork":                     {[]string{session, fork, forkOfFork}, []string{session, fork, forkOfFork}, nil},
+		"fork without a common line":         {[]string{session, apart}, []string{apart, session}, nil},
+		"fork without a common line, last":   {[]string{session, apart}, []string{session, apart}, nil},
+		"fork of a session never imported":   {[]string{fork}, []string{fork}, nil},
+		"file of the session is gone":        {[]string{session, fork}, []string{fork}, []string{"conversation", "payload"}},
+		"file of the session is gone, too":   {[]string{fork, session, second}, []string{second, fork}, []string{"conversation", "payload"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			useTemporaryHome(t)
+			for _, source := range tc.before {
+				mustRunCLI(t, "import", source, "--provider", "codex")
+			}
+			want := archivedRows(t)
+
+			useTemporaryHome(t)
+			for _, source := range tc.before {
+				importOldWay(t, source, "codex", storeForkAsItsSession)
+			}
+			if got := archivedConversations(t); got >= len(tc.before) && len(tc.before) > 1 {
+				t.Fatalf("archived conversations = %d, want the forks to be stored as their session", got)
+			}
+			for _, source := range tc.after {
+				mustRunCLI(t, "import", source, "--provider", "codex")
+			}
+			assertSameRows(t, without(archivedRows(t), tc.later), without(want, tc.later))
+			for _, source := range tc.after {
+				if out := mustRunCLI(t, "import", source, "--provider", "codex", "--json"); !strings.Contains(out, `"already_imported": true`) {
+					t.Errorf("import = %s, want nothing read a third time", out)
+				}
+			}
+		})
 	}
-	if got := updated("codex:codex-session-1"); got != "2025-10-09T08:53:23.000000000Z" {
-		t.Errorf("update time of the session = %q, want its own", got)
-	}
-	if out := mustRunCLI(t, "import", root, "--provider", "codex", "--json"); !strings.Contains(out, `"already_imported_sources": 2`) {
-		t.Errorf("import = %s, want nothing read a third time", out)
+}
+
+// Nothing tells the lines of a fork apart without its file. They stay, and the session gets its own text back.
+func TestUpgradeToV5RestoresASessionWithoutTheFileOfAFork(t *testing.T) {
+	root := t.TempDir()
+	session := copyCodexFixture(t, codexSession, filepath.Join(root, "session.jsonl"))
+	fork := copyCodexFixture(t, codexFork, filepath.Join(root, "fork.jsonl"))
+	gone := filepath.Join(root, "gone.jsonl")
+	writeSource(t, gone, `{"timestamp":"2025-10-10T08:00:00Z","type":"session_meta","payload":{"id":"codex-session-3"}}
+{"timestamp":"2025-10-10T08:00:00Z","type":"session_meta","payload":{"id":"codex-session-1"}}
+{"timestamp":"2025-10-10T08:00:00Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"gone line three"}]}}
+{"timestamp":"2025-10-10T08:00:01Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"gone line four"}]}}
+`)
+	for name, tc := range map[string]struct {
+		startTime     string // the one that the fork gave to the session
+		before, after []string
+	}{
+		"start time of the fork":    {"2025-10-10T08:00:00.000000000Z", []string{session, gone}, []string{session}},
+		"start time of the session": {"2025-10-09T08:53:20.000000000Z", []string{session, gone}, []string{session}},
+		"another fork is read":      {"2025-10-10T08:00:00.000000000Z", []string{session, fork, gone}, []string{fork, session}},
+		"another fork is read last": {"2025-10-10T08:00:00.000000000Z", []string{gone, session, fork}, []string{session, fork}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			useTemporaryHome(t)
+			for _, source := range tc.before {
+				importOldWay(t, source, "codex", func(conversation *archive.Conversation) {
+					storeForkAsItsSession(conversation)
+					if source == gone {
+						conversation.CreatedAt = tc.startTime
+					}
+				})
+			}
+			for _, source := range tc.after {
+				mustRunCLI(t, "import", source, "--provider", "codex")
+			}
+			messages := codexMessages(t, "codex-session-1")
+			for text, want := range map[string]bool{
+				"codex jsonl fixture user phrase": true, "codex jsonl fixture assistant phrase": true, "gone line three": true,
+				"gone line four": false, "codex fork fixture": false,
+			} {
+				if got := strings.Contains(messages, text); got != want {
+					t.Errorf("session has %q: %t, want %t\n%s", text, got, want, messages)
+				}
+			}
+		})
 	}
 }
 
