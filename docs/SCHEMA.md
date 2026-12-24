@@ -41,7 +41,7 @@ Important columns:
 - `id`: stable import ID.
 - `source_kind`: provider source type such as `claude_export`, `chatgpt_web`, `openclaw_jsonl`, `codex_jsonl`, `gemini_cli`, `claude_code_jsonl`, `cursor_store`, or `hermes_session`.
 - `provider`: provider ID.
-- `source_hash`: hash of the source file.
+- `source_hash`: hash of the source file, and of its `-wal` file if a SQLite source has one.
 - `source_label`: redacted source label for operator visibility.
 - count columns: conversations, messages, attachments, warnings.
 - `first_seen_at` and `last_seen_at`: re-import tracking.
