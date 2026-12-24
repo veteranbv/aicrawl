@@ -45,6 +45,7 @@ func parseReader(r io.Reader, fallbackID string) (archive.Conversation, []string
 	var rawConversation json.RawMessage
 	var messages []archive.Message
 	warnings := []string{}
+	started := false
 	for ordinal := 0; ; ordinal++ {
 		line, err := reader.ReadBytes('\n')
 		if err != nil && len(line) == 0 {
@@ -71,6 +72,15 @@ func parseReader(r io.Reader, fallbackID string) (archive.Conversation, []string
 		}
 		if len(rawConversation) == 0 {
 			rawConversation = append(rawConversation[:0], line...)
+		}
+		if !started && isTranscript(object) {
+			started = true
+			// A subagent has a file of its own, with the session ID of its
+			// parent and its agent ID on every row.
+			if agentID := localtext.StringField(object, "agentId"); agentID != "" {
+				title = "Claude Code subagent " + agentID + " of session " + rawID
+				rawID += ":agent-" + agentID
+			}
 		}
 		message, ok := parseMessage(object, rawID, ordinal, line)
 		if !ok {
@@ -103,9 +113,13 @@ func parseReader(r io.Reader, fallbackID string) (archive.Conversation, []string
 	}, warnings, nil
 }
 
-func parseMessage(object map[string]json.RawMessage, sessionID string, ordinal int, raw json.RawMessage) (archive.Message, bool) {
+func isTranscript(object map[string]json.RawMessage) bool {
 	eventType := localtext.StringField(object, "type")
-	if eventType != "user" && eventType != "assistant" {
+	return eventType == "user" || eventType == "assistant"
+}
+
+func parseMessage(object map[string]json.RawMessage, sessionID string, ordinal int, raw json.RawMessage) (archive.Message, bool) {
+	if !isTranscript(object) {
 		return archive.Message{}, false
 	}
 	var messageObject map[string]json.RawMessage
@@ -114,7 +128,7 @@ func parseMessage(object map[string]json.RawMessage, sessionID string, ordinal i
 	}
 	role := localtext.StringField(messageObject, "role")
 	if role == "" {
-		role = eventType
+		role = localtext.StringField(object, "type")
 	}
 	text := strings.TrimSpace(MessageText(object))
 	if text == "" {

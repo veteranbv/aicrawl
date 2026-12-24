@@ -11,6 +11,13 @@ Observed local roots:
 
 Claude desktop also stores `local_*.json` session metadata. Those files can include useful titles, model names, working directories, and initial prompts, but the current importer intentionally uses the companion JSONL transcript files rather than indexing metadata-only sessions as shallow conversations.
 
+A subagent has a file of its own, observed 2026-12-24:
+
+- `<session>/subagents/agent-<agent>.jsonl`
+- `<session>/subagents/workflows/<run>/agent-<agent>.jsonl`
+
+Every `user` and `assistant` record in it has the `sessionId` of the main session, the subagent's own `agentId`, and `isSidechain: true`. Records in the main file have no `agentId`. A file whose first `user` or `assistant` record has an `agentId` is archived as its own conversation, `claude-code:<session>:agent-<agent>`. Its `user` messages are the prompts that Claude Code gave the subagent.
+
 ## Importable Records
 
 Visible transcript records have:
@@ -19,6 +26,7 @@ Visible transcript records have:
 - `sessionId`: stable session ID
 - `uuid`: stable message/event ID
 - `parentUuid`: optional parent event ID
+- `agentId`: subagent ID, only in subagent files
 - `timestamp`: RFC3339 timestamp
 - `message.role`: provider role
 - `message.content`: either a string or an array of typed content blocks
