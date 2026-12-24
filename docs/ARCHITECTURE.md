@@ -65,6 +65,8 @@ The source reader accepts local JSON files and ZIP files with JSON entries. It r
 
 Every import is keyed by source kind, provider, and source hash. Re-importing the same file returns the existing ledger row and does not duplicate conversations, messages, edges, attachments, or FTS entries.
 
+One command writes at a time. Each import transaction takes SQLite's write lock when it starts and holds it for one source file. Other writers wait up to 10 minutes for it. Commands that only read do not wait.
+
 `reconcile` uses the same official export parser path as import, but opens the archive read-only and reports source, archived, and missing conversation/message coverage. Missing rows are resolved by running `aicrawl import` against the same export.
 
 ## Web Sync Preflight

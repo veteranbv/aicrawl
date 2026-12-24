@@ -184,34 +184,46 @@ var migrationV4 = []string{
 }
 
 func Migrate(ctx context.Context, db *sql.DB) error {
-	current, err := UserVersion(ctx, db)
+	for {
+		current, err := UserVersion(ctx, db)
+		if err != nil {
+			return err
+		}
+		if current > Version {
+			return fmt.Errorf("database schema version %d is newer than supported version %d", current, Version)
+		}
+		if current == Version {
+			return nil
+		}
+		if err := migrateOnce(ctx, db); err != nil {
+			return err
+		}
+	}
+}
+
+// migrateOnce applies the next step. It reads the version again inside the transaction, because
+// another command can upgrade the archive while this one waits for the write lock.
+func migrateOnce(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
+		return fmt.Errorf("begin migration: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	current, err := UserVersion(ctx, tx)
+	if err != nil || current >= Version {
 		return err
 	}
-	if current > Version {
-		return fmt.Errorf("database schema version %d is newer than supported version %d", current, Version)
+	next := current + 1
+	for _, stmt := range migrationStatements(next) {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("apply schema v%d: %w", next, err)
+		}
 	}
-	if current == Version {
-		return nil
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf("pragma user_version = %d", next)); err != nil {
+		return fmt.Errorf("set user_version %d: %w", next, err)
 	}
-	for next := current + 1; next <= Version; next++ {
-		tx, err := db.BeginTx(ctx, nil)
-		if err != nil {
-			return fmt.Errorf("begin migration v%d: %w", next, err)
-		}
-		for _, stmt := range migrationStatements(next) {
-			if _, err := tx.ExecContext(ctx, stmt); err != nil {
-				_ = tx.Rollback()
-				return fmt.Errorf("apply schema v%d: %w", next, err)
-			}
-		}
-		if _, err := tx.ExecContext(ctx, fmt.Sprintf("pragma user_version = %d", next)); err != nil {
-			_ = tx.Rollback()
-			return fmt.Errorf("set user_version %d: %w", next, err)
-		}
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("commit migration v%d: %w", next, err)
-		}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit migration v%d: %w", next, err)
 	}
 	return nil
 }
@@ -231,7 +243,10 @@ func migrationStatements(version int) []string {
 	}
 }
 
-func UserVersion(ctx context.Context, db *sql.DB) (int, error) {
+// UserVersion reads the schema version from a database or from an open transaction.
+func UserVersion(ctx context.Context, db interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}) (int, error) {
 	var version int
 	if err := db.QueryRowContext(ctx, "pragma user_version").Scan(&version); err != nil {
 		return 0, fmt.Errorf("read user_version: %w", err)

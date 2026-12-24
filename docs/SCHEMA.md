@@ -10,7 +10,7 @@
 - Migration v2 adds durable sync cursor columns to `sync_state` and backfills `last_checked_at` from existing import freshness.
 - Migration v3 adds `conversation_sync_status` for non-destructive live web detail state such as inaccessible conversations.
 - Migration v4 adds the backfill columns to `sync_state` and clears existing `provider_updated_at` cursors once. Older versions moved the cursor past conversations that `--max-conversations` or an app cache sync had left out, so the next live syncs go through the whole list again. Archived rows are kept.
-- Read-write opens run migrations.
+- Read-write opens run migrations. Commands that start together can do this safely: each step reads the version again once it holds the write lock.
 - Read-only opens verify that the database is not newer than the binary.
 - Stored timestamps use fixed-width UTC text with nanosecond precision so SQLite text ordering matches chronological ordering.
 
