@@ -48,6 +48,9 @@ Keep provider formats and the archive schema in this repo. Export and transcript
 | Browser launch fails fast on early exit without killing a reaped process, and CDP rejects foreign opened targets and userinfo-bearing URLs | `TestLaunchProfileFailsFastWhenBrowserExitsEarly`, `TestOpenRejectsOpenedTargetOutsideAllowedOrigins`, `TestSessionFetchRejectsUserinfoInURL`, `formal/tla/BrowserLaunchCDPLifecycle.tla` |
 | A browser that never opens its debugging port is stopped | `TestLaunchProfileStopsABrowserThatNeverOpensItsPort` |
 | Live web sync attaches only to a page of the provider | `TestResolveWebSocketURLSkipsPagesOfOtherSites` |
+| A scheduled agent fills the archive of the shell that scheduled it, and has no relative paths | `TestScheduledImportFillsTheArchiveOfTheShellThatScheduledIt`, `TestScheduledAgentHasNoRelativePaths` |
+| Scheduling never replaces an agent for another source without `--force` | `TestScheduleKeepsAnAgentThatReadsAnotherSource`, `TestScheduleLocalDefaultsKeepsAnAgentThatReadsAnotherSource` |
+| The error log of an agent is private and has no message text, source file names, tokens or passwords | `TestScheduledAgentHasAPrivateErrorLog`, `TestErrorsOfScheduledCommandsAreSafeToLog` |
 | Live sync never writes fetched chats to a file outside the archive, and deletes the files that earlier versions left | `TestSyncWebKeepsFetchedChatsOnlyInTheArchive` |
 | A sync with nothing new still records inaccessible conversations | `TestRecordWebSyncNoChangesKeepsInaccessibleStatuses` |
 | A Gemini session log is replayed the way Gemini CLI does it, but a message that Gemini removed stays in the archive, and only what the user went back past leaves the current path | `TestStreamFileParsesGeminiSessionLog`, `TestSessionLogRecords`, `TestSessionLogKeepsWhatADamagedFileStillHas` |

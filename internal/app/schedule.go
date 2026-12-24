@@ -1,14 +1,22 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+
+	"github.com/openclaw/aicrawl/internal/sync/browser"
 )
+
+var errAgentInUse = errors.New("a LaunchAgent for another source is already there")
 
 type launchdResult struct {
 	Path                string   `json:"path"`
@@ -23,8 +31,18 @@ type launchdResult struct {
 	ChatGPTAppCachePath string   `json:"chatgpt_app_cache_path,omitempty"`
 	IntervalSeconds     int      `json:"interval_seconds"`
 	MaxConversations    int      `json:"max_conversations,omitempty"`
+	LogPath             string   `json:"log_path"`
 	ProgramArguments    []string `json:"program_arguments"`
 	NextSteps           []string `json:"next_steps"`
+
+	Environment map[string]string `json:"environment,omitempty"`
+}
+
+// launchdCommand is what every agent of one command has in common.
+type launchdCommand struct {
+	rt          runtime
+	args        []string
+	environment map[string]string
 }
 
 type launchdBatchResult struct {
@@ -56,7 +74,7 @@ func (a *App) schedule(ctx context.Context, globals globalOptions, args []string
 }
 
 func (a *App) scheduleLaunchd(ctx context.Context, globals globalOptions, args []string) error {
-	parsed, err := parseOptions(args, boolSet("json", "local-defaults"), valueSet("provider", "import-path", "cdp-url", "profile", "browser", "remote-debugging-port", "chatgpt-app-cache", "interval-minutes", "max-conversations", "out", "aicrawl-bin", "label"))
+	parsed, err := parseOptions(args, boolSet("json", "local-defaults", "force"), valueSet("provider", "import-path", "cdp-url", "profile", "browser", "remote-debugging-port", "chatgpt-app-cache", "interval-minutes", "max-conversations", "out", "aicrawl-bin", "label"))
 	if err != nil {
 		return withExitCode(2, err)
 	}
@@ -72,6 +90,69 @@ func (a *App) scheduleLaunchd(ctx context.Context, globals globalOptions, args [
 	return a.scheduleLaunchdWeb(ctx, globals, parsed)
 }
 
+// resolveLaunchdCommand keeps the config, archive and program of this shell. launchd starts agents in
+// the root folder, with a short PATH and without the variables of the shell.
+func resolveLaunchdCommand(globals globalOptions, parsed parsedOptions) (launchdCommand, error) {
+	program := strings.TrimSpace(parsed.values["aicrawl-bin"])
+	if program == "" {
+		executable, err := os.Executable()
+		if err != nil {
+			return launchdCommand{}, fmt.Errorf("find the aicrawl program, or pass --aicrawl-bin: %w", err)
+		}
+		program = executable
+	}
+	program, err := programPath(program)
+	if err != nil {
+		return launchdCommand{}, withExitCode(2, fmt.Errorf("--aicrawl-bin: %w", err))
+	}
+	rt, err := resolveRuntime(globals.configPath, true)
+	if err != nil {
+		return launchdCommand{}, err
+	}
+	command := launchdCommand{rt: rt, args: []string{program}, environment: map[string]string{}}
+	if globals.configPath != "" || strings.TrimSpace(os.Getenv(configEnv)) != "" {
+		configPath, err := absolutePath(rt.ConfigPath)
+		if err != nil {
+			return launchdCommand{}, err
+		}
+		command.args = append(command.args, "--config", configPath)
+	}
+	for _, name := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"} {
+		if value := strings.TrimSpace(os.Getenv(name)); filepath.IsAbs(value) {
+			command.environment[name] = value
+		}
+	}
+	return command, nil
+}
+
+// agent completes result for the given aicrawl arguments.
+func (c launchdCommand) agent(result launchdResult, args ...string) (launchdResult, error) {
+	logPath, err := absolutePath(filepath.Join(c.rt.LogDir, result.Label+".log"))
+	if err != nil {
+		return launchdResult{}, err
+	}
+	result.LogPath = logPath
+	result.Environment = c.environment
+	result.ProgramArguments = append(slices.Clone(c.args), args...)
+	return result, nil
+}
+
+func absolutePath(path string) (string, error) {
+	return filepath.Abs(expandPath(path))
+}
+
+// programPath returns the full path of a program that is given by path or by name.
+func programPath(program string) (string, error) {
+	if !strings.ContainsRune(program, os.PathSeparator) {
+		found, err := exec.LookPath(program)
+		if err != nil {
+			return "", err
+		}
+		program = found
+	}
+	return absolutePath(program)
+}
+
 func (a *App) scheduleLaunchdLocalDefaults(ctx context.Context, globals globalOptions, parsed parsedOptions) error {
 	if parsed.values["provider"] != "" || parsed.values["import-path"] != "" || parsed.values["cdp-url"] != "" || parsed.values["profile"] != "" || parsed.values["browser"] != "" || parsed.values["remote-debugging-port"] != "" || parsed.values["chatgpt-app-cache"] != "" || parsed.values["max-conversations"] != "" || parsed.values["out"] != "" || parsed.values["label"] != "" {
 		return withExitCode(2, fmt.Errorf("--local-defaults cannot be combined with provider, import-path, web-sync, --out, or --label options"))
@@ -79,6 +160,10 @@ func (a *App) scheduleLaunchdLocalDefaults(ctx context.Context, globals globalOp
 	intervalMinutes, err := parsePositiveOption("interval-minutes", parsed.values["interval-minutes"], 15)
 	if err != nil {
 		return withExitCode(2, err)
+	}
+	command, err := resolveLaunchdCommand(globals, parsed)
+	if err != nil {
+		return err
 	}
 	intervalSeconds := intervalMinutes * 60
 	result := launchdBatchResult{
@@ -94,8 +179,16 @@ func (a *App) scheduleLaunchdLocalDefaults(ctx context.Context, globals globalOp
 		info, err := os.Stat(root.Path)
 		switch {
 		case err == nil && info.IsDir():
-			item := buildLaunchdImportResult(globals, parsed, root.Provider, root.Path, root.Label, defaultLaunchAgentPath(root.Label), intervalSeconds)
-			if err := writeLaunchAgent(item.Path, item.Label, item.ProgramArguments, item.IntervalSeconds); err != nil {
+			item, err := buildLaunchdImportResult(command, root.Provider, root.Path, root.Label, defaultLaunchAgentPath(root.Label), intervalSeconds)
+			if err != nil {
+				return err
+			}
+			err = writeLaunchAgent(item, parsed.bools["force"])
+			if errors.Is(err, errAgentInUse) {
+				result.Skipped = append(result.Skipped, launchdSkippedResult{Provider: root.Provider, ImportPath: root.Path, Label: root.Label, Reason: "label_in_use"})
+				continue
+			}
+			if err != nil {
 				return err
 			}
 			result.Results = append(result.Results, item)
@@ -114,6 +207,13 @@ func (a *App) scheduleLaunchdLocalDefaults(ctx context.Context, globals globalOp
 	if err := writeTextLine(a.stdout, "wrote %d LaunchAgents, skipped %d missing or unavailable roots", len(result.Results), len(result.Skipped)); err != nil {
 		return err
 	}
+	for _, skipped := range result.Skipped {
+		if skipped.Reason == "label_in_use" {
+			if err := writeTextLine(a.stdout, "kept %s, which reads another source; pass --force to replace it", skipped.Label); err != nil {
+				return err
+			}
+		}
+	}
 	return writeTextLine(a.stdout, "load generated agents with launchctl when you are ready")
 }
 
@@ -128,7 +228,10 @@ func (a *App) scheduleLaunchdImport(ctx context.Context, globals globalOptions, 
 	if provider == "auto" {
 		return withExitCode(2, fmt.Errorf("--provider is required with --import-path and cannot be auto"))
 	}
-	importPath := expandPath(strings.TrimSpace(parsed.values["import-path"]))
+	importPath, err := absolutePath(parsed.values["import-path"])
+	if err != nil {
+		return err
+	}
 	intervalMinutes, err := parsePositiveOption("interval-minutes", parsed.values["interval-minutes"], 15)
 	if err != nil {
 		return withExitCode(2, err)
@@ -137,9 +240,19 @@ func (a *App) scheduleLaunchdImport(ctx context.Context, globals globalOptions, 
 	if label == "" {
 		label = "com.openclaw.aicrawl.import." + provider
 	}
-	outPath := scheduleOutputPath(parsed, label)
-	result := buildLaunchdImportResult(globals, parsed, provider, importPath, label, outPath, intervalMinutes*60)
-	if err := writeLaunchAgent(outPath, label, result.ProgramArguments, result.IntervalSeconds); err != nil {
+	outPath, err := scheduleOutputPath(parsed, label)
+	if err != nil {
+		return err
+	}
+	command, err := resolveLaunchdCommand(globals, parsed)
+	if err != nil {
+		return err
+	}
+	result, err := buildLaunchdImportResult(command, provider, importPath, label, outPath, intervalMinutes*60)
+	if err != nil {
+		return err
+	}
+	if err := writeLaunchAgent(result, parsed.bools["force"]); err != nil {
 		return err
 	}
 	_ = ctx
@@ -152,26 +265,16 @@ func (a *App) scheduleLaunchdImport(ctx context.Context, globals globalOptions, 
 	return writeTextLine(a.stdout, "load with: launchctl bootstrap gui/$(id -u) %s", outPath)
 }
 
-func buildLaunchdImportResult(globals globalOptions, parsed parsedOptions, provider, importPath, label, outPath string, intervalSeconds int) launchdResult {
-	programArgs := []string{scheduleBinaryPath(parsed)}
-	if globals.configPath != "" {
-		programArgs = append(programArgs, "--config", expandPath(globals.configPath))
-	}
-	programArgs = append(programArgs,
-		"import", importPath,
-		"--provider", provider,
-		"--json",
-	)
-	return launchdResult{
-		Path:             outPath,
-		Label:            label,
-		Mode:             "import",
-		Provider:         provider,
-		ImportPath:       importPath,
-		IntervalSeconds:  intervalSeconds,
-		ProgramArguments: append([]string(nil), programArgs...),
-		NextSteps:        []string{"Load the LaunchAgent with launchctl when you are ready.", "Recurring imports are idempotent by source kind, provider, and source hash."},
-	}
+func buildLaunchdImportResult(command launchdCommand, provider, importPath, label, outPath string, intervalSeconds int) (launchdResult, error) {
+	return command.agent(launchdResult{
+		Path:            outPath,
+		Label:           label,
+		Mode:            "import",
+		Provider:        provider,
+		ImportPath:      importPath,
+		IntervalSeconds: intervalSeconds,
+		NextSteps:       []string{"Load the LaunchAgent with launchctl when you are ready.", "Recurring imports are idempotent by source kind, provider, and source hash."},
+	}, "import", importPath, "--provider", provider, "--json")
 }
 
 func (a *App) scheduleLaunchdWeb(ctx context.Context, globals globalOptions, parsed parsedOptions) error {
@@ -184,9 +287,17 @@ func (a *App) scheduleLaunchdWeb(ctx context.Context, globals globalOptions, par
 		if provider != "chatgpt" {
 			return withExitCode(2, fmt.Errorf("--chatgpt-app-cache is only supported with --provider chatgpt"))
 		}
-		chatGPTAppCachePath = expandPath(chatGPTAppCachePath)
+		chatGPTAppCachePath, err = absolutePath(chatGPTAppCachePath)
+		if err != nil {
+			return err
+		}
 	}
 	cdpURL := strings.TrimSpace(parsed.values["cdp-url"])
+	if cdpURL != "" {
+		if err := browser.ValidateCDPURL(cdpURL); err != nil {
+			return withExitCode(2, err)
+		}
+	}
 	intervalMinutes, err := parsePositiveOption("interval-minutes", parsed.values["interval-minutes"], 15)
 	if err != nil {
 		return withExitCode(2, err)
@@ -200,36 +311,43 @@ func (a *App) scheduleLaunchdWeb(ctx context.Context, globals globalOptions, par
 		return withExitCode(2, err)
 	}
 	browserPath := strings.TrimSpace(parsed.values["browser"])
+	if browserPath == "" && cdpURL == "" {
+		browserPath = strings.TrimSpace(os.Getenv("AICRAWL_BROWSER"))
+	}
 	if browserPath != "" {
-		browserPath = expandPath(browserPath)
+		browserPath, err = programPath(browserPath)
+		if err != nil {
+			return withExitCode(2, fmt.Errorf("--browser: %w", err))
+		}
+	}
+	command, err := resolveLaunchdCommand(globals, parsed)
+	if err != nil {
+		return err
 	}
 	profilePath := strings.TrimSpace(parsed.values["profile"])
-	if profilePath != "" {
-		profilePath = expandPath(profilePath)
-	}
 	if cdpURL == "" && profilePath == "" {
-		rt, err := resolveRuntime(globals.configPath, true)
+		profilePath = filepath.Join(command.rt.CacheDir, "browser-profiles", provider)
+	}
+	if profilePath != "" {
+		profilePath, err = absolutePath(profilePath)
 		if err != nil {
 			return err
 		}
-		profilePath = filepath.Join(rt.CacheDir, "browser-profiles", provider)
 	}
-	binPath := scheduleBinaryPath(parsed)
 	label := strings.TrimSpace(parsed.values["label"])
 	if label == "" {
 		label = "com.openclaw.aicrawl.sync." + provider
 	}
-	outPath := scheduleOutputPath(parsed, label)
-	programArgs := []string{binPath}
-	if globals.configPath != "" {
-		programArgs = append(programArgs, "--config", expandPath(globals.configPath))
+	outPath, err := scheduleOutputPath(parsed, label)
+	if err != nil {
+		return err
 	}
-	programArgs = append(programArgs,
+	programArgs := []string{
 		"sync", "web",
 		"--provider", provider,
 		"--max-conversations", fmt.Sprint(maxConversations),
 		"--json",
-	)
+	}
 	if cdpURL != "" {
 		programArgs = append(programArgs, "--cdp-url", cdpURL)
 	} else {
@@ -253,7 +371,7 @@ func (a *App) scheduleLaunchdWeb(ctx context.Context, globals globalOptions, par
 			"Future runs reuse the same profile and keep authentication inside browser storage.",
 		}, nextSteps...)
 	}
-	result := launchdResult{
+	result, err := command.agent(launchdResult{
 		Path:                outPath,
 		Label:               label,
 		Mode:                "sync_web",
@@ -265,10 +383,12 @@ func (a *App) scheduleLaunchdWeb(ctx context.Context, globals globalOptions, par
 		ChatGPTAppCachePath: chatGPTAppCachePath,
 		IntervalSeconds:     intervalMinutes * 60,
 		MaxConversations:    maxConversations,
-		ProgramArguments:    append([]string(nil), programArgs...),
 		NextSteps:           nextSteps,
+	}, programArgs...)
+	if err != nil {
+		return err
 	}
-	if err := writeLaunchAgent(outPath, label, programArgs, result.IntervalSeconds); err != nil {
+	if err := writeLaunchAgent(result, parsed.bools["force"]); err != nil {
 		return err
 	}
 	_ = ctx
@@ -281,23 +401,12 @@ func (a *App) scheduleLaunchdWeb(ctx context.Context, globals globalOptions, par
 	return writeTextLine(a.stdout, "load with: launchctl bootstrap gui/$(id -u) %s", outPath)
 }
 
-func scheduleBinaryPath(parsed parsedOptions) string {
-	binPath := strings.TrimSpace(parsed.values["aicrawl-bin"])
-	if binPath == "" {
-		if executable, err := os.Executable(); err == nil && executable != "" {
-			return executable
-		}
-		return "aicrawl"
-	}
-	return expandPath(binPath)
-}
-
-func scheduleOutputPath(parsed parsedOptions, label string) string {
+func scheduleOutputPath(parsed parsedOptions, label string) (string, error) {
 	outPath := strings.TrimSpace(parsed.values["out"])
 	if outPath == "" {
-		return defaultLaunchAgentPath(label)
+		return defaultLaunchAgentPath(label), nil
 	}
-	return expandPath(outPath)
+	return absolutePath(outPath)
 }
 
 func defaultLocalImportRoots() []localDefaultImportRoot {
@@ -352,37 +461,115 @@ func defaultLaunchAgentPath(label string) string {
 	return filepath.Join(home, "Library", "LaunchAgents", label+".plist")
 }
 
-func writeLaunchAgent(path, label string, programArgs []string, intervalSeconds int) error {
-	if strings.TrimSpace(path) == "" {
-		return fmt.Errorf("launchd output path is required")
+// writeLaunchAgent replaces an agent that reads another source only with force.
+func writeLaunchAgent(agent launchdResult, force bool) error {
+	existing, err := os.ReadFile(agent.Path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("read LaunchAgent: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err == nil && !force && launchdSource(launchdProgramArguments(existing)) != launchdSource(agent.ProgramArguments) {
+		return fmt.Errorf("%w: %s. Pass another --label to add an agent, or --force to replace this one", errAgentInUse, agent.Path)
+	}
+	if err := os.MkdirAll(filepath.Dir(agent.Path), 0o700); err != nil {
 		return fmt.Errorf("create LaunchAgent directory: %w", err)
 	}
-	plist := renderLaunchAgent(label, programArgs, intervalSeconds)
-	if err := os.WriteFile(path, []byte(plist), 0o600); err != nil {
+	if err := createPrivateLog(agent.LogPath); err != nil {
+		return err
+	}
+	if err := os.WriteFile(agent.Path, []byte(renderLaunchAgent(agent)), 0o600); err != nil {
 		return fmt.Errorf("write LaunchAgent: %w", err)
 	}
 	return nil
 }
 
-func renderLaunchAgent(label string, programArgs []string, intervalSeconds int) string {
+// createPrivateLog creates the log file, because launchd would let every user read it.
+func createPrivateLog(path string) error {
+	if err := ensurePrivateDir(filepath.Dir(path)); err != nil {
+		return err
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return fmt.Errorf("create agent log: %w", err)
+	}
+	if err := errors.Join(file.Chmod(0o600), file.Close()); err != nil {
+		return fmt.Errorf("create agent log: %w", err)
+	}
+	return nil
+}
+
+// launchdSource names what an agent reads.
+func launchdSource(args []string) string {
+	if len(args) > 2 && args[1] == "--config" {
+		args = args[2:]
+	}
+	if len(args) < 3 {
+		return ""
+	}
+	source := []string{args[1], argumentValue(args, "--provider")}
+	if args[1] == "import" {
+		source = append(source, args[2])
+	} else {
+		source = append(source, argumentValue(args, "--profile"), argumentValue(args, "--cdp-url"))
+	}
+	return strings.Join(source, "\n")
+}
+
+func argumentValue(args []string, option string) string {
+	if i := slices.Index(args, option); i >= 0 && i+1 < len(args) {
+		return args[i+1]
+	}
+	return ""
+}
+
+// launchdProgramArguments reads the command from an agent. It returns nil if there is none.
+func launchdProgramArguments(plist []byte) []string {
+	var agent struct {
+		Dict struct {
+			Items []struct {
+				XMLName xml.Name
+				Text    string   `xml:",chardata"`
+				Strings []string `xml:"string"`
+			} `xml:",any"`
+		} `xml:"dict"`
+	}
+	if err := xml.NewDecoder(bytes.NewReader(plist)).Decode(&agent); err != nil {
+		return nil
+	}
+	items := agent.Dict.Items
+	for i := range items {
+		if items[i].XMLName.Local == "key" && items[i].Text == "ProgramArguments" && i+1 < len(items) {
+			return items[i+1].Strings
+		}
+	}
+	return nil
+}
+
+func renderLaunchAgent(agent launchdResult) string {
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n")
 	b.WriteString(`<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">` + "\n")
 	b.WriteString(`<plist version="1.0">` + "\n")
 	b.WriteString("<dict>\n")
-	writePlistKeyString(&b, "Label", label)
+	writePlistKeyString(&b, "Label", agent.Label)
 	b.WriteString("  <key>ProgramArguments</key>\n")
 	b.WriteString("  <array>\n")
-	for _, arg := range programArgs {
+	for _, arg := range agent.ProgramArguments {
 		b.WriteString("    <string>")
 		_ = xml.EscapeText(&b, []byte(arg))
 		b.WriteString("</string>\n")
 	}
 	b.WriteString("  </array>\n")
-	writePlistKeyInteger(&b, "StartInterval", intervalSeconds)
+	if len(agent.Environment) > 0 {
+		b.WriteString("  <key>EnvironmentVariables</key>\n")
+		b.WriteString("  <dict>\n")
+		for _, name := range slices.Sorted(maps.Keys(agent.Environment)) {
+			writePlistKeyString(&b, name, agent.Environment[name])
+		}
+		b.WriteString("  </dict>\n")
+	}
+	writePlistKeyInteger(&b, "StartInterval", agent.IntervalSeconds)
 	writePlistKeyBool(&b, "RunAtLoad", true)
+	writePlistKeyString(&b, "StandardErrorPath", agent.LogPath)
 	b.WriteString("</dict>\n")
 	b.WriteString("</plist>\n")
 	return b.String()

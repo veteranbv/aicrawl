@@ -1,6 +1,10 @@
 package app
 
-import "errors"
+import (
+	"errors"
+	"io/fs"
+	"strings"
+)
 
 type exitError struct {
 	code int
@@ -35,3 +39,28 @@ func ExitCode(err error) int {
 	}
 	return 1
 }
+
+// namelessSourceError hides the path of a source, because the errors of scheduled imports are logged.
+type namelessSourceError struct {
+	error
+	path string
+}
+
+func withoutSourceName(err error, path string) error {
+	if err == nil {
+		return nil
+	}
+	return namelessSourceError{error: err, path: path}
+}
+
+func (e namelessSourceError) Error() string {
+	text := e.error.Error()
+	var pathErr *fs.PathError
+	if errors.As(e.error, &pathErr) && pathErr.Path == e.path {
+		nameless := fs.PathError{Op: pathErr.Op, Path: "source", Err: pathErr.Err}
+		text = strings.ReplaceAll(text, pathErr.Error(), nameless.Error())
+	}
+	return text
+}
+
+func (e namelessSourceError) Unwrap() error { return e.error }

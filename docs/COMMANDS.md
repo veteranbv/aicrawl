@@ -14,9 +14,9 @@ Usage:
   aicrawl import <zip-json-jsonl-db-or-dir> [--provider claude|chatgpt|openclaw|codex|gemini|claude-code|cursor|hermes|auto] [--dry-run] [--json]
   aicrawl reconcile <official-export-zip-or-json> [--provider claude|chatgpt|auto] [--json]
   aicrawl sync web --provider chatgpt|claude [--source <json-or-zip>] [--profile <dir> | --cdp-url <url>] [--browser <path>] [--remote-debugging-port 0] [--capture <network.json>] [--chatgpt-app-cache <dir>] [--max-conversations 50] [--dry-run] [--json]
-  aicrawl schedule launchd --provider chatgpt|claude [--cdp-url <url> | --profile <dir>] [--browser <path>] [--remote-debugging-port 0] [--chatgpt-app-cache <dir>] [--interval-minutes 15] [--max-conversations 50] [--out <plist>] [--json]
-  aicrawl schedule launchd --provider openclaw|codex|gemini|claude-code|cursor|hermes --import-path <path> [--interval-minutes 15] [--out <plist>] [--json]
-  aicrawl schedule launchd --local-defaults [--interval-minutes 15] [--json]
+  aicrawl schedule launchd --provider chatgpt|claude [--cdp-url <url> | --profile <dir>] [--browser <path>] [--remote-debugging-port 0] [--chatgpt-app-cache <dir>] [--interval-minutes 15] [--max-conversations 50] [--label <name>] [--out <plist>] [--force] [--json]
+  aicrawl schedule launchd --provider openclaw|codex|gemini|claude-code|cursor|hermes --import-path <path> [--interval-minutes 15] [--label <name>] [--out <plist>] [--force] [--json]
+  aicrawl schedule launchd --local-defaults [--interval-minutes 15] [--force] [--json]
   aicrawl conversations [--provider claude|chatgpt|openclaw|codex|gemini|claude-code|cursor|hermes|all] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--limit 50]
   aicrawl messages --conversation <id> [--path current|all] [--around <message-id>] [--context 5 | --before N --after N]
   aicrawl search <query> [--group messages|conversations] [--provider claude|chatgpt|openclaw|codex|gemini|claude-code|cursor|hermes|all] [--scope visible|transcript|attachments|internal|all] [--role user|assistant|system|developer|tool|attachment|unknown|all] [--path current|all] [--sort relevance|recent] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--limit 25]
@@ -173,7 +173,7 @@ aicrawl schedule launchd --provider chatgpt --cdp-url http://127.0.0.1:9222 --ch
 aicrawl schedule launchd --provider chatgpt --profile ~/.cache/aicrawl/browser-profiles/chatgpt --interval-minutes 15
 aicrawl schedule launchd --provider claude --cdp-url http://127.0.0.1:9222 --max-conversations 25 --out ~/Library/LaunchAgents/com.openclaw.aicrawl.sync.claude.plist --json
 aicrawl schedule launchd --provider codex --import-path ~/.codex/sessions --interval-minutes 5
-aicrawl schedule launchd --provider claude-code --import-path "$HOME/Library/Application Support/Claude" --interval-minutes 5
+aicrawl schedule launchd --provider claude-code --import-path "$HOME/Library/Application Support/Claude" --label com.openclaw.aicrawl.import.claude-desktop --interval-minutes 5
 aicrawl schedule launchd --local-defaults --interval-minutes 5 --json
 ```
 
@@ -189,6 +189,12 @@ For ChatGPT, the generated web-sync plist can include `--chatgpt-app-cache <dir>
 
 With `--import-path`, the generated plist runs recurring local imports for explicit providers such as `openclaw`, `codex`, `gemini`, `claude-code`, `cursor`, or `hermes`. Re-imports are idempotent by source kind, provider, and source hash, so frequent runs import new or changed local transcript files without duplicating older rows. `--import-path` cannot be combined with web-sync options such as `--cdp-url`, `--profile`, `--browser`, `--chatgpt-app-cache`, or `--max-conversations`.
 
+The agent uses the same config and archive as the shell that scheduled it. launchd starts it in `/`, without the variables of the shell, so the plist holds full paths and the `XDG_*_HOME` folders that were set. `AICRAWL_CONFIG` and `AICRAWL_BROWSER` become `--config` and `--browser`.
+
+Each agent has one label and reads one source: an import path, a profile, or a CDP URL. Scheduling the same source again updates the agent. If the label already belongs to an agent for another source, the command stops. Pass `--label` to add a second agent, or `--force` to replace the first. An agent that is already loaded keeps its old settings until you run `launchctl bootout gui/$(id -u)/<label>` and load it again.
+
+Errors go to `<label>.log` in the logs folder, by default `logs` in the cache folder. The file is private and holds no chat text and no names of source files. JSON output gives its path as `log_path`.
+
 With `--local-defaults`, the command checks standard local roots and writes import LaunchAgents only for roots that currently exist:
 
 - `~/.openclaw/agents/main/sessions` as `openclaw`
@@ -201,7 +207,7 @@ With `--local-defaults`, the command checks standard local roots and writes impo
 
 These jobs start at the same time and share one archive. Each waits for its turn to write, so a run can take longer while another job imports a large file.
 
-JSON output includes generated `results` and skipped missing or unavailable roots. `--local-defaults` cannot be combined with per-provider, `--import-path`, web-sync, `--out`, or `--label` options.
+JSON output includes generated `results` and `skipped` roots with a reason: `missing`, `not_directory`, `unreadable`, or `label_in_use` if the label belongs to an agent for another source. `--local-defaults` cannot be combined with per-provider, `--import-path`, web-sync, `--out`, or `--label` options.
 
 Then load the plist when ready:
 

@@ -3,6 +3,7 @@ package cdp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -95,7 +96,7 @@ func Open(ctx context.Context, opts Options) (*Session, error) {
 	defer cancel()
 	conn, _, err := websocket.Dial(dialCtx, wsURL, &websocket.DialOptions{HTTPClient: httpClient})
 	if err != nil {
-		return nil, fmt.Errorf("connect CDP websocket: %w", err)
+		return nil, fmt.Errorf("connect CDP websocket: %w", withoutURL(err))
 	}
 	conn.SetReadLimit(defaultReadLimit)
 	return &Session{conn: conn, allowedOrigins: normalizedOrigins(opts.AllowedOrigins)}, nil
@@ -201,10 +202,19 @@ func (s *Session) FetchWithOptions(ctx context.Context, requestURL string, opts 
 	}
 }
 
+// withoutURL returns the cause of a failed request. A browser URL can hold a password or a token.
+func withoutURL(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return urlErr.Err
+	}
+	return err
+}
+
 func resolveWebSocketURL(ctx context.Context, httpClient *http.Client, opts Options) (string, error) {
 	parsed, err := url.Parse(opts.Endpoint)
 	if err != nil {
-		return "", fmt.Errorf("parse CDP endpoint: %w", err)
+		return "", fmt.Errorf("CDP endpoint is not a valid URL")
 	}
 	switch parsed.Scheme {
 	case "ws", "wss":
@@ -258,7 +268,7 @@ func listTargets(ctx context.Context, httpClient *http.Client, endpoint *url.URL
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("list CDP targets: %w", err)
+		return nil, fmt.Errorf("list CDP targets: %w", withoutURL(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -282,7 +292,7 @@ func openTarget(ctx context.Context, httpClient *http.Client, endpoint *url.URL,
 		}
 		resp, err := httpClient.Do(req)
 		if err != nil {
-			return targetInfo{}, fmt.Errorf("open CDP target: %w", err)
+			return targetInfo{}, fmt.Errorf("open CDP target: %w", withoutURL(err))
 		}
 		if resp.StatusCode == http.StatusMethodNotAllowed && method == http.MethodPut {
 			_ = resp.Body.Close()
