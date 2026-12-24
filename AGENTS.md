@@ -56,6 +56,7 @@ Keep provider formats and the archive schema in this repo. Export and transcript
 | A sync with nothing new still records inaccessible conversations | `TestRecordWebSyncNoChangesKeepsInaccessibleStatuses` |
 | A Gemini session log is replayed the way Gemini CLI does it, but a message that Gemini removed stays in the archive, and only what the user went back past leaves the current path | `TestStreamFileParsesGeminiSessionLog`, `TestSessionLogRecords`, `TestSessionLogKeepsWhatADamagedFileStillHas` |
 | Gemini sessions are found by content at any size, thoughts are never archived as text, and a session file that cannot be decoded is reported | `TestIsSessionFile`, `TestGeminiTextLeavesOutThoughtsAndMarksGeneratedContext`, `TestDirectoryImportReadsGeminiSessions` |
+| An OpenClaw tool result is archived with the role `tool`, outside the visible scope | `TestOpenClawToolResultsAreInternal` |
 | A Claude Code subagent is a conversation of its own and adds nothing to the session that started it | `TestClaudeCodeSubagentIsItsOwnConversation`, `TestTheFirstTranscriptRowTellsWhetherAFileIsASubagent` |
 | A forked Codex session is a conversation of its own and leaves the session it was forked from alone | `TestCodexForkIsItsOwnConversation`, `TestFirstSessionMetaWithAnIDNamesTheSession` |
 | An old Gemini `.json` file never overwrites the newer `.jsonl` copy of the session | `TestCheckNewerCopy`, `TestDirectoryImportDoesNotGoBackToAnOldGeminiCopy` |
