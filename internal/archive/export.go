@@ -197,14 +197,32 @@ func renderConversationMarkdown(conversation ConversationRow, messages []Message
 			b.WriteString(message.ParentID)
 		}
 		b.WriteString(" -->\n\n")
-		if strings.TrimSpace(message.Text) == "" {
+		if strings.TrimSpace(message.Text) != "" {
+			b.WriteString(message.Text)
+			b.WriteString("\n\n")
+		} else if len(message.Attachments) == 0 {
 			b.WriteString("_No text payload._\n\n")
-			continue
 		}
-		b.WriteString(message.Text)
-		b.WriteString("\n\n")
+		for _, attachment := range message.Attachments {
+			b.WriteString(strings.TrimSpace("### Attachment " + escapeMarkdownHeading(attachment.Filename)))
+			b.WriteString("\n\n")
+			if attachment.Text != "" {
+				b.WriteString(fencedText(attachment.Text))
+				b.WriteString("\n\n")
+			}
+		}
 	}
 	return b.String()
+}
+
+// fencedText returns a code block. Its fence is longer than every row of backticks in the text, so that
+// the text cannot end the block.
+func fencedText(text string) string {
+	fence := "```"
+	for strings.Contains(text, fence) {
+		fence += "`"
+	}
+	return fence + "\n" + text + "\n" + fence
 }
 
 func markdownFilename(conversation ConversationRow) string {

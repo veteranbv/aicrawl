@@ -143,9 +143,20 @@ type MessageRow struct {
 	Ordinal        int    `json:"ordinal"`
 	IsCurrentPath  bool   `json:"is_current_path"`
 	Text           string `json:"text"`
+
+	Attachments []AttachmentRow `json:"attachments,omitempty"`
 }
 
-// OriginalText reads the text of a message from its raw payload.
+// AttachmentRow is a file or a pasted text that belongs to a message.
+type AttachmentRow struct {
+	ID       string `json:"id"`
+	Kind     string `json:"kind"`
+	Filename string `json:"filename,omitempty"`
+	MimeType string `json:"mime_type,omitempty"`
+	Text     string `json:"text,omitempty"`
+}
+
+// OriginalText reads the text of a message or an attachment from its raw payload.
 type OriginalText func(provider string, rawPayload []byte) string
 
 type MessageOptions struct {

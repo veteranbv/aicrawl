@@ -54,6 +54,15 @@ func SearchTerms(query string) (wordTerms []string, literalTerms []string) {
 	return wordTerms, literalTerms
 }
 
+// RunsTogether reports whether a term has letters of a script that puts no space between two words, or
+// that joins particles to a word, as Korean does. The search index keeps such a run as one word.
+func RunsTogether(term string) bool {
+	return strings.ContainsFunc(term, func(r rune) bool {
+		return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul,
+			unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar)
+	})
+}
+
 func FTS5Query(terms []string) string {
 	quoted := make([]string, 0, len(terms))
 	for _, term := range terms {

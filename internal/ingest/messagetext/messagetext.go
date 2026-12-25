@@ -1,4 +1,4 @@
-// Package messagetext reads the text of an archived message from its raw payload.
+// Package messagetext reads the text of an archived message or attachment from its raw payload.
 package messagetext
 
 import (
@@ -17,7 +17,7 @@ import (
 
 var readers = map[string]func(map[string]json.RawMessage) string{
 	"chatgpt":                chatgptexport.MessageText,
-	"claude":                 claudemessage.Text,
+	"claude":                 claudeText,
 	claudecodejsonl.Provider: claudecodejsonl.MessageText,
 	codexjsonl.Provider:      codexjsonl.MessageText,
 	cursorstore.Provider:     cursorstore.MessageText,
@@ -26,7 +26,16 @@ var readers = map[string]func(map[string]json.RawMessage) string{
 	openclawjsonl.Provider:   openclawjsonl.MessageText,
 }
 
-// Original returns the text as the provider wrote it, or nothing for an unknown provider.
+// claudeText reads messages and attachments. The other providers have no attachments.
+func claudeText(payload map[string]json.RawMessage) string {
+	if text := claudemessage.Text(payload); text != "" {
+		return text
+	}
+	return claudemessage.AttachmentText(payload)
+}
+
+// Original returns the text of a message or an attachment as the provider wrote it, or nothing for an
+// unknown provider.
 func Original(provider string, rawPayload []byte) string {
 	read := readers[provider]
 	if read == nil {

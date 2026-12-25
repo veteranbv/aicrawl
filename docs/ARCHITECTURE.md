@@ -120,7 +120,7 @@ OpenClaw sessions are parsed as local transcript JSONL. When OpenClaw records a 
 flowchart LR
   Query["search query"] --> Terms["internal/textnorm terms"]
   Terms --> FTS["safe FTS5 MATCH terms"]
-  Terms --> Literal["literal fallback for reserved-only terms"]
+  Terms --> Literal["literal match for terms without letters and for scripts without spaces"]
   FTS --> Filters["provider, role, scope, path, dates"]
   Literal --> Filters
   Filters --> Results["message or conversation results"]

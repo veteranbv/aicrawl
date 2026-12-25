@@ -138,7 +138,7 @@ Important columns:
 - `text`: extracted searchable text when available.
 - `raw_payload`: original attachment/file JSON.
 
-Attachment text is indexed separately in FTS using role `attachment`.
+Attachment text is indexed separately in FTS using role `attachment`. `aicrawl messages` and Markdown export show it with its message.
 
 ### `messages_fts`
 
