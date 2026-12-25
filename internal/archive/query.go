@@ -510,7 +510,11 @@ func normalizeSearchOptions(opts SearchOptions) SearchOptions {
 		opts.Role = "all"
 	}
 	if opts.Scope == "" {
-		opts.Scope = "visible"
+		// A role says what to search. The visible scope would leave out tool, system and developer.
+		opts.Scope = "all"
+		if opts.Role == "all" {
+			opts.Scope = "visible"
+		}
 	}
 	opts.PathMode = normalizedPathMode(opts.PathMode)
 	if opts.Sort == "" {

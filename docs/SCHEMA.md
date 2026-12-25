@@ -208,4 +208,4 @@ Search supports:
 - date bounds using `YYYY-MM-DD`;
 - grouping by messages or conversations.
 
-Default search scope is visible content on the current path.
+Default search scope is visible content on the current path. With a role filter and no scope, search covers all content with that role.

@@ -1591,11 +1591,8 @@ func searchSort(value string) (string, error) {
 }
 
 func searchScope(value string) (string, error) {
-	if value == "" {
-		return "visible", nil
-	}
 	switch value {
-	case "visible", "transcript", "attachments", "internal", "all":
+	case "", "visible", "transcript", "attachments", "internal", "all":
 		return value, nil
 	default:
 		return "", fmt.Errorf("--scope must be visible, transcript, attachments, internal, or all")

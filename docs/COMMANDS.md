@@ -287,7 +287,7 @@ Defaults:
 
 - group: `messages`
 - provider: `all`
-- scope: `visible`
+- scope: `visible`, or `all` with `--role`
 - role: `all`
 - path: `current`
 - sort: `relevance`
@@ -327,7 +327,7 @@ Defaults:
 
 - provider: `all`
 - path: `all`
-- query scope: `visible` when `--query` is used
+- query scope: `visible` when `--query` is used, or `all` with `--role`
 - query sort: `recent` when `--query` is used
 
 `--role`, `--scope`, and `--sort` require `--query` for Markdown export.

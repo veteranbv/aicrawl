@@ -75,14 +75,6 @@ func (a *Archive) ExportMarkdownWithOptions(ctx context.Context, opts MarkdownEx
 }
 
 func (a *Archive) exportMarkdownSearchResults(ctx context.Context, opts MarkdownExportOptions) (int, error) {
-	scope := opts.Scope
-	if scope == "" {
-		scope = "visible"
-	}
-	role := opts.Role
-	if role == "" {
-		role = "all"
-	}
 	sortMode := opts.Sort
 	if sortMode == "" {
 		sortMode = "recent"
@@ -90,8 +82,8 @@ func (a *Archive) exportMarkdownSearchResults(ctx context.Context, opts Markdown
 	hits, err := a.SearchConversations(ctx, SearchOptions{
 		Query:    opts.Query,
 		Provider: opts.Provider,
-		Role:     role,
-		Scope:    scope,
+		Role:     opts.Role,
+		Scope:    opts.Scope,
 		PathMode: opts.PathMode,
 		Sort:     sortMode,
 		Since:    opts.Since,

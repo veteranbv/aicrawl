@@ -43,6 +43,7 @@ Keep provider formats and the archive schema in this repo. Export and transcript
 | A config file that is named and does not exist never leads to the default archive | `TestAMissingConfigFileIsNotTheDefaultOne` |
 | `messages` and Markdown export fail for a conversation that is not in the archive | `TestAnUnknownConversationIsAnError` |
 | A list without entries is `[]` in JSON output, not `null` | `TestAnEmptyListIsNotNullInJSON` |
+| `--role` finds every role without `--scope` | `TestARoleNeedsNoScope` |
 | `aicrawl sql` rejects writes | `TestValidateReadOnlySQL` |
 | ZIP import rejects `..` and absolute paths | `TestReadJSONSourceRejectsZipTraversal`, `TestReadJSONSourceRejectsAbsoluteZipPaths` |
 | Creating a runtime directory does not chmod an existing parent | `TestEnsurePrivateDirDoesNotChmodExistingParent` |
