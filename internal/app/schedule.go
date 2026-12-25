@@ -569,6 +569,11 @@ func renderLaunchAgent(agent launchdResult) string {
 	}
 	writePlistKeyInteger(&b, "StartInterval", agent.IntervalSeconds)
 	writePlistKeyBool(&b, "RunAtLoad", true)
+	if argumentValue(agent.ProgramArguments, "--profile") != "" {
+		// The sync starts a browser. Without this, launchd kills it when the sync ends, also while
+		// the user is logging in.
+		writePlistKeyBool(&b, "AbandonProcessGroup", true)
+	}
 	writePlistKeyString(&b, "StandardErrorPath", agent.LogPath)
 	b.WriteString("</dict>\n")
 	b.WriteString("</plist>\n")

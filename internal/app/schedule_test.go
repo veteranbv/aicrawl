@@ -350,3 +350,27 @@ func TestErrorsOfScheduledCommandsAreSafeToLog(t *testing.T) {
 		t.Fatalf("broken file: %v, want a source error", err)
 	}
 }
+
+// When a job ends, launchd kills what is left of its process group, unless the agent says otherwise.
+func TestAScheduledProfileSyncKeepsItsBrowserOpen(t *testing.T) {
+	useTemporaryHome(t)
+	home := os.Getenv("HOME")
+	for name, test := range map[string]struct {
+		args []string
+		want bool
+	}{
+		"profile":         {[]string{"--provider", "claude", "--profile", filepath.Join(home, "profile")}, true},
+		"running browser": {[]string{"--provider", "claude", "--cdp-url", "http://127.0.0.1:9222", "--label", "test.running"}, false},
+		"import":          {[]string{"--provider", "codex", "--import-path", home}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			data, err := os.ReadFile(scheduleAgent(t, test.args...).Path)
+			if err != nil {
+				t.Fatalf("read plist: %v", err)
+			}
+			if got := strings.Contains(string(data), "  <key>AbandonProcessGroup</key>\n  <true/>\n"); got != test.want {
+				t.Fatalf("keeps the processes it started = %v, want %v:\n%s", got, test.want, data)
+			}
+		})
+	}
+}
