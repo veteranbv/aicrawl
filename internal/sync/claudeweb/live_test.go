@@ -319,11 +319,16 @@ type feed struct {
 	updated  map[string]int64 // conversation ID to update time
 	stored   map[string]int64 // update time of the version last fetched
 	details  int
+	requests int
+	failAt   int  // the request of a run that gets HTTP status 429, 0 for none
 	reverse  bool // order of conversations with the same update time
 	onDetail func(id string)
 }
 
 func (f *feed) Fetch(_ context.Context, requestURL string) (FetchResponse, error) {
+	if f.requests++; f.requests == f.failAt {
+		return FetchResponse{Status: 429, Body: []byte(`{}`)}, nil
+	}
 	parsed, err := url.Parse(requestURL)
 	if err != nil {
 		return FetchResponse{}, err
@@ -386,7 +391,7 @@ func TestFetchLiveCappedRunsNeverSkipAConversation(t *testing.T) {
 		limit := 1 + rng.Intn(4)
 		var cursor LiveCursor
 		run := func() LiveResult {
-			f.details, f.reverse = 0, rng.Intn(2) == 0
+			f.details, f.requests, f.reverse = 0, 0, rng.Intn(2) == 0
 			result, err := FetchLiveWithCursor(context.Background(), f, LiveOptions{
 				MaxConversations:  limit,
 				PageSize:          3 + rng.Intn(4),
@@ -395,8 +400,11 @@ func TestFetchLiveCappedRunsNeverSkipAConversation(t *testing.T) {
 				BackfillResumeAt:  cursor.BackfillResumeAt,
 				BackfillResumeIDs: cursor.BackfillResumeIDs,
 			})
+			if failed := f.failAt > 0 && f.requests >= f.failAt; failed != (err != nil || result.Stopped != nil) || err != nil && f.details > 0 {
+				t.Fatalf("seed %d: request %d fails, but %d details came first and the run says %v, %v", seed, f.failAt, f.details, err, result.Stopped)
+			}
 			if err != nil {
-				t.Fatalf("seed %d: %v", seed, err)
+				return result
 			}
 			if f.details > limit {
 				t.Fatalf("seed %d: fetched %d details with a limit of %d", seed, f.details, limit)
@@ -431,9 +439,10 @@ func TestFetchLiveCappedRunsNeverSkipAConversation(t *testing.T) {
 					touch(id)
 				}
 			}
+			f.failAt = max(0, rng.Intn(12)-5)
 			run()
 		}
-		f.onDetail = nil
+		f.onDetail, f.failAt = nil, 0
 		runs := 0
 		for result := run(); !result.NoChanges || len(result.Warnings) > 0; result = run() {
 			if runs++; runs > len(f.updated) {

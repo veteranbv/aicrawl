@@ -69,6 +69,9 @@ type LiveResult struct {
 	NoChanges              bool
 	Warnings               []string
 	SkippedDetails         []SkippedDetail
+	// Stopped is the error that ended the run early. What was fetched before it is in Payload, and
+	// Cursor says where the next run continues.
+	Stopped error
 }
 
 func (o LiveOptions) progress() websync.Progress {
@@ -164,21 +167,16 @@ func FetchLiveWithCursor(ctx context.Context, fetcher Fetcher, opts LiveOptions)
 	result := LiveResult{}
 	progress := opts.progress()
 	var fetched, left []websync.Item
+	var last websync.Item
 	newestAtStart, moved := "", false
 	// Ask for whole pages even when the limit is smaller. The run has to see whether anything is
 	// left past its limit.
 	for offset := 0; len(left) == 0; offset += pageSize {
-		listURL := fmt.Sprintf("%s/backend-api/conversations?offset=%d&limit=%d&order=updated", chatGPTOrigin, offset, pageSize)
-		listResp, err := fetcher.Fetch(ctx, listURL)
+		items, err := fetchList(ctx, fetcher, offset, pageSize)
 		if err != nil {
-			return LiveResult{}, fmt.Errorf("fetch ChatGPT conversation list: %w", err)
-		}
-		if !okStatus(listResp.Status) {
-			return LiveResult{}, fmt.Errorf("fetch ChatGPT conversation list returned HTTP status %d", listResp.Status)
-		}
-		items, err := extractConversationItems(listResp.Body, []string{"update_time", "updated_at", "updateTime", "last_message_at", "create_time", "created_at"}, "items", "conversations")
-		if err != nil {
-			return LiveResult{}, fmt.Errorf("parse ChatGPT conversation list: %w", err)
+			// Everything down to the last listed conversation is fetched, so the next run continues there.
+			result.Stopped, left = err, []websync.Item{last}
+			break
 		}
 		if len(items) == 0 {
 			break
@@ -194,9 +192,10 @@ func FetchLiveWithCursor(ctx context.Context, fetcher Fetcher, opts LiveOptions)
 			}
 			seen[item.ID] = true
 			newCandidates++
+			last = item
 			reached := progress.Reached(item)
 			skip := reached || progress.Fetched(item)
-			if !skip && len(conversations) >= maxConversations {
+			if !skip && (result.Stopped != nil || len(conversations) >= maxConversations) {
 				left = append(left, item)
 				continue
 			}
@@ -205,26 +204,20 @@ func FetchLiveWithCursor(ctx context.Context, fetcher Fetcher, opts LiveOptions)
 			if skip {
 				continue
 			}
+			raw, status, err := fetchDetail(ctx, fetcher, item.ID)
+			if err != nil {
+				result.Stopped = err
+				left = append(left, item)
+				continue
+			}
 			// Conversations can change during the run. A time from after its start, in a later page or
 			// in a detail, must not count: it would cover others that changed and were not listed.
 			if item.UpdatedAt <= newestAtStart {
 				fetched = append(fetched, item)
 			}
-			detailURL := chatGPTOrigin + "/backend-api/conversation/" + url.PathEscape(item.ID)
-			detailResp, err := fetcher.Fetch(ctx, detailURL)
-			if err != nil {
-				return LiveResult{}, fmt.Errorf("fetch ChatGPT conversation detail: %w", err)
-			}
-			if inaccessible(detailResp) {
-				result.SkippedDetails = append(result.SkippedDetails, SkippedDetail{ID: item.ID, Status: detailResp.Status})
+			if raw == nil {
+				result.SkippedDetails = append(result.SkippedDetails, SkippedDetail{ID: item.ID, Status: status})
 				continue
-			}
-			if !okStatus(detailResp.Status) {
-				return LiveResult{}, fmt.Errorf("fetch ChatGPT conversation detail returned HTTP status %d", detailResp.Status)
-			}
-			raw, err := unwrapConversation(detailResp.Body, "mapping")
-			if err != nil {
-				return LiveResult{}, fmt.Errorf("parse ChatGPT conversation detail: %w", err)
 			}
 			conversations = append(conversations, raw)
 		}
@@ -238,13 +231,18 @@ func FetchLiveWithCursor(ctx context.Context, fetcher Fetcher, opts LiveOptions)
 			break
 		}
 	}
+	if result.Stopped != nil && len(conversations) == 0 {
+		return LiveResult{}, result.Stopped
+	}
 	if moved {
 		result.Warnings = append(result.Warnings, "the ChatGPT conversation list changed during the run; run sync again to check the rest")
 	} else if len(left) > 0 {
 		progress = progress.Stop(fetched, left)
-		result.Warnings = append(result.Warnings, "stopped at the --max-conversations limit with more ChatGPT conversations to fetch; run sync again to continue, or raise the limit")
 	} else {
 		progress = progress.Finish(fetched)
+	}
+	if len(left) > 0 && result.Stopped == nil {
+		result.Warnings = append(result.Warnings, "stopped at the --max-conversations limit with more ChatGPT conversations to fetch; run sync again to continue, or raise the limit")
 	}
 	result.Cursor = opts.cursor(progress, result.CandidateConversations)
 	if len(result.SkippedDetails) > 0 {
@@ -268,23 +266,19 @@ func fetchSeededDetails(ctx context.Context, fetcher Fetcher, ids []string, opts
 	result := LiveResult{CandidateConversations: len(ids), Cursor: opts.cursor(opts.progress(), len(ids))}
 	var conversations []json.RawMessage
 	for _, id := range ids {
-		detailURL := chatGPTOrigin + "/backend-api/conversation/" + url.PathEscape(id)
-		detailResp, err := fetcher.Fetch(ctx, detailURL)
+		raw, status, err := fetchDetail(ctx, fetcher, id)
 		if err != nil {
-			return LiveResult{}, fmt.Errorf("fetch ChatGPT conversation detail: %w", err)
+			result.Stopped = err
+			break
 		}
-		if inaccessible(detailResp) {
-			result.SkippedDetails = append(result.SkippedDetails, SkippedDetail{ID: id, Status: detailResp.Status})
+		if raw == nil {
+			result.SkippedDetails = append(result.SkippedDetails, SkippedDetail{ID: id, Status: status})
 			continue
 		}
-		if !okStatus(detailResp.Status) {
-			return LiveResult{}, fmt.Errorf("fetch ChatGPT conversation detail returned HTTP status %d", detailResp.Status)
-		}
-		raw, err := unwrapConversation(detailResp.Body, "mapping")
-		if err != nil {
-			return LiveResult{}, fmt.Errorf("parse ChatGPT conversation detail: %w", err)
-		}
 		conversations = append(conversations, raw)
+	}
+	if result.Stopped != nil && len(conversations) == 0 {
+		return LiveResult{}, result.Stopped
 	}
 	if len(result.SkippedDetails) > 0 {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("skipped %d inaccessible ChatGPT conversation details", len(result.SkippedDetails)))
@@ -299,6 +293,41 @@ func fetchSeededDetails(ctx context.Context, fetcher Fetcher, ids []string, opts
 	result.Payload = marshalRawArray(conversations)
 	result.FetchedConversations = len(conversations)
 	return result, nil
+}
+
+func fetchList(ctx context.Context, fetcher Fetcher, offset, pageSize int) ([]websync.Item, error) {
+	resp, err := fetcher.Fetch(ctx, fmt.Sprintf("%s/backend-api/conversations?offset=%d&limit=%d&order=updated", chatGPTOrigin, offset, pageSize))
+	if err != nil {
+		return nil, fmt.Errorf("fetch ChatGPT conversation list: %w", err)
+	}
+	if !okStatus(resp.Status) {
+		return nil, fmt.Errorf("fetch ChatGPT conversation list returned HTTP status %d", resp.Status)
+	}
+	items, err := extractConversationItems(resp.Body, []string{"update_time", "updated_at", "updateTime", "last_message_at", "create_time", "created_at"}, "items", "conversations")
+	if err != nil {
+		return nil, fmt.Errorf("parse ChatGPT conversation list: %w", err)
+	}
+	return items, nil
+}
+
+// fetchDetail returns no payload if the provider says that the conversation is not there for this
+// account, and the HTTP status that says so.
+func fetchDetail(ctx context.Context, fetcher Fetcher, id string) (json.RawMessage, int, error) {
+	resp, err := fetcher.Fetch(ctx, chatGPTOrigin+"/backend-api/conversation/"+url.PathEscape(id))
+	if err != nil {
+		return nil, 0, fmt.Errorf("fetch ChatGPT conversation detail: %w", err)
+	}
+	if inaccessible(resp) {
+		return nil, resp.Status, nil
+	}
+	if !okStatus(resp.Status) {
+		return nil, 0, fmt.Errorf("fetch ChatGPT conversation detail returned HTTP status %d", resp.Status)
+	}
+	raw, err := unwrapConversation(resp.Body, "mapping")
+	if err != nil {
+		return nil, 0, fmt.Errorf("parse ChatGPT conversation detail: %w", err)
+	}
+	return raw, resp.Status, nil
 }
 
 func limitedUniqueIDs(ids []string, limit int) []string {

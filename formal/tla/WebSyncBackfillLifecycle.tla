@@ -3,7 +3,7 @@
 \* @covers: internal/sync/chatgptweb/live.go
 \* @covers: internal/sync/claudeweb/live.go
 \*
-\* Follows each conversation through list syncs that stop at a limit. The list
+\* Follows each conversation through list syncs that stop at a limit or at an error. The list
 \* is newest first, so a run that stops leaves older conversations behind. The
 \* saved progress must never count one of those as fetched, and repeated runs
 \* must reach all of them, also when the limit falls between conversations that
@@ -36,12 +36,15 @@ Now == MaxOf({updated[c] : c \in Conversations})
 Reached(at) == at <= cursor
 Fetched(c, at) == IF at = resume THEN c \in resumeIds ELSE at > resume /\ at <= newest
 
-\* What the running sync still has to fetch, and the ways to take the newest Limit of
-\* those. The list may show conversations with the same time in any order.
+\* What the running sync still has to fetch, and the ways to take some of the newest of those
+\* and leave the rest. The list may show conversations with the same time in any order.
 Wanted == {c \in Conversations : listed[c] > 0 /\ ~Reached(listed[c]) /\ ~Fetched(c, listed[c])}
 Batches == {B \in SUBSET Wanted :
-    Cardinality(B) = Limit /\ \A c \in B, d \in Wanted \ B : listed[c] >= listed[d]}
+    /\ Cardinality(B) \in 1..Limit
+    /\ B /= Wanted
+    /\ \A c \in B, d \in Wanted \ B : listed[c] >= listed[d]}
 NewestIn(S) == MaxOf({listed[c] : c \in S})
+OldestIn(S) == CHOOSE x \in {listed[c] : c \in S} : \A c \in S : x <= listed[c]
 
 TypeOK ==
     /\ updated \in [Conversations -> 0..MaxTime]
@@ -71,7 +74,7 @@ ConversationChanges ==
         updated' = [c \in Conversations |-> IF c \in S THEN Now + 1 ELSE updated[c]]
     /\ UNCHANGED <<stored, running, listed, progress>>
 
-StartListSync == \* internal/sync/chatgptweb/live.go:165
+StartListSync == \* internal/sync/chatgptweb/live.go:168
     /\ ~running
     /\ Now > 0
     /\ running' = TRUE
@@ -94,27 +97,29 @@ FinishListSync == \* internal/sync/websync/progress.go:44
     /\ resume' = 0
     /\ resumeIds' = {}
 
-StopAtLimit == \* internal/sync/websync/progress.go:49
+\* A run stops at its limit, or earlier when the provider or the page fails. It archives what it
+\* has. The next run continues at the newest conversation that is left or, if a later page of the
+\* list failed, at the last one that was listed.
+StopEarly == \* internal/sync/websync/progress.go:49
     /\ running
-    /\ Cardinality(Wanted) > Limit
     /\ \E batch \in Batches :
         /\ Commit(batch)
         /\ newest' = Max(newest, NewestIn(batch))
-        /\ resume' = NewestIn(Wanted \ batch)
+        /\ resume' \in {NewestIn(Wanted \ batch), OldestIn(batch)}
         /\ resumeIds' = {c \in batch : listed[c] = resume'}
                          \union (IF resume' = resume THEN resumeIds ELSE {})
     /\ UNCHANGED cursor
 
-\* A failed run commits nothing. An answer that is not from the provider's API, such as a bot
-\* check page or a list in another shape, fails the run.
-ListSyncFails == \* internal/sync/claudeweb/live.go:219
+\* A run that fails before it has fetched anything commits nothing. An answer that is not from the
+\* provider's API, such as a bot check page or a list in another shape, is a failure.
+ListSyncFails == \* internal/sync/claudeweb/live.go:238
     /\ running
     /\ running' = FALSE
     /\ listed' = Nothing
     /\ UNCHANGED <<updated, stored, progress>>
 
 \* IDs from the ChatGPT app cache say nothing about the rest of the list.
-SyncFromAppCache == \* internal/sync/chatgptweb/live.go:267
+SyncFromAppCache == \* internal/sync/chatgptweb/live.go:265
     /\ ~running
     /\ \E c \in Conversations :
         /\ updated[c] > stored[c]
@@ -125,7 +130,7 @@ Next ==
     \/ ConversationChanges
     \/ StartListSync
     \/ FinishListSync
-    \/ StopAtLimit
+    \/ StopEarly
     \/ ListSyncFails
     \/ SyncFromAppCache
 
@@ -135,7 +140,7 @@ Spec ==
     /\ [][Next]_vars
     /\ WF_vars(StartListSync)
     /\ SF_vars(FinishListSync)
-    /\ SF_vars(StopAtLimit)
+    /\ SF_vars(StopEarly)
 
 \* Safety invariant
 NothingCoveredIsUnfetched ==
