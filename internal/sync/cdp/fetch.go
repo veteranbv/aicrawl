@@ -13,7 +13,14 @@ import (
 	"nhooyr.io/websocket"
 )
 
-const defaultReadLimit = 50 * 1024 * 1024
+const (
+	defaultReadLimit = 50 * 1024 * 1024
+	// Everything that waits for the browser has a limit, because a page can stop answering at any time.
+	defaultOpenWait   = 30 * time.Second
+	defaultLoadWait   = 30 * time.Second
+	defaultAnswerWait = 2 * time.Minute
+	loadPollInterval  = 100 * time.Millisecond
+)
 
 type Options struct {
 	Endpoint       string
@@ -26,6 +33,8 @@ type Session struct {
 	conn           *websocket.Conn
 	allowedOrigins []string
 	nextID         int
+	loadWait       time.Duration
+	answerWait     time.Duration
 }
 
 type Response struct {
@@ -72,12 +81,17 @@ type remoteObject struct {
 }
 
 type fetchValue struct {
-	Status int    `json:"status"`
-	URL    string `json:"url"`
-	Text   string `json:"text"`
+	Elsewhere bool   `json:"elsewhere"` // the page is not at the site of the request, so nothing was fetched
+	Status    int    `json:"status"`
+	URL       string `json:"url"`
+	Text      string `json:"text"`
 }
 
 func Open(ctx context.Context, opts Options) (*Session, error) {
+	return open(ctx, opts, defaultOpenWait)
+}
+
+func open(ctx context.Context, opts Options, wait time.Duration) (*Session, error) {
 	if strings.TrimSpace(opts.Endpoint) == "" {
 		return nil, fmt.Errorf("CDP endpoint is required")
 	}
@@ -88,18 +102,18 @@ func Open(ctx context.Context, opts Options) (*Session, error) {
 	if httpClient == nil {
 		httpClient = http.DefaultClient
 	}
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
 	wsURL, err := resolveWebSocketURL(ctx, httpClient, opts)
 	if err != nil {
 		return nil, err
 	}
-	dialCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	conn, _, err := websocket.Dial(dialCtx, wsURL, &websocket.DialOptions{HTTPClient: httpClient})
+	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPClient: httpClient})
 	if err != nil {
 		return nil, fmt.Errorf("connect CDP websocket: %w", withoutURL(err))
 	}
 	conn.SetReadLimit(defaultReadLimit)
-	return &Session{conn: conn, allowedOrigins: normalizedOrigins(opts.AllowedOrigins)}, nil
+	return &Session{conn: conn, allowedOrigins: normalizedOrigins(opts.AllowedOrigins), loadWait: defaultLoadWait, answerWait: defaultAnswerWait}, nil
 }
 
 func (s *Session) Close(status websocket.StatusCode, reason string) error {
@@ -128,7 +142,12 @@ func (s *Session) FetchWithOptions(ctx context.Context, requestURL string, opts 
 	if err != nil {
 		return Response{}, fmt.Errorf("encode fetch auth option: %w", err)
 	}
+	// A new tab is blank until the provider page has loaded, and a fetch from a blank page fails.
 	expression := fmt.Sprintf(`(async () => {
+  const requestURL = %s;
+  if (location.origin !== new URL(requestURL).origin) {
+    return {elsewhere: true};
+  }
   const headers = {"accept": "application/json"};
   if (%s) {
     try {
@@ -151,7 +170,30 @@ func (s *Session) FetchWithOptions(ctx context.Context, requestURL string, opts 
   });
   const text = await response.text();
   return {status: response.status, url: response.url, text};
-})()`, string(authSessionLiteral), string(urlLiteral))
+})()`, string(urlLiteral), string(authSessionLiteral), string(urlLiteral))
+	for deadline := time.Now().Add(s.loadWait); ; {
+		value, err := s.evaluate(ctx, expression)
+		if err != nil {
+			return Response{}, err
+		}
+		if !value.Elsewhere {
+			return Response{Status: value.Status, URL: value.URL, Body: []byte(value.Text)}, nil
+		}
+		if time.Now().After(deadline) {
+			return Response{}, fmt.Errorf("the provider page did not load within %s; check the browser, you may have to log in", s.loadWait)
+		}
+		select {
+		case <-ctx.Done():
+			return Response{}, ctx.Err()
+		case <-time.After(loadPollInterval):
+		}
+	}
+}
+
+// evaluate runs an expression in the page and waits for its value.
+func (s *Session) evaluate(ctx context.Context, expression string) (fetchValue, error) {
+	ctx, cancel := context.WithTimeoutCause(ctx, s.answerWait, fmt.Errorf("the provider page did not answer within %s", s.answerWait))
+	defer cancel()
 	s.nextID++
 	id := s.nextID
 	req := command{
@@ -165,40 +207,43 @@ func (s *Session) FetchWithOptions(ctx context.Context, requestURL string, opts 
 	}
 	data, err := json.Marshal(req)
 	if err != nil {
-		return Response{}, fmt.Errorf("encode CDP command: %w", err)
+		return fetchValue{}, fmt.Errorf("encode CDP command: %w", err)
 	}
 	if err := s.conn.Write(ctx, websocket.MessageText, data); err != nil {
-		return Response{}, fmt.Errorf("write CDP command: %w", err)
+		return fetchValue{}, fmt.Errorf("write CDP command: %w", err)
 	}
 	for {
 		messageType, data, err := s.conn.Read(ctx)
 		if err != nil {
-			return Response{}, fmt.Errorf("read CDP response: %w", err)
+			if ctx.Err() != nil {
+				err = context.Cause(ctx)
+			}
+			return fetchValue{}, fmt.Errorf("read CDP response: %w", err)
 		}
 		if messageType != websocket.MessageText {
 			continue
 		}
 		var resp runtimeEvaluateResponse
 		if err := json.Unmarshal(data, &resp); err != nil {
-			return Response{}, fmt.Errorf("decode CDP response: %w", err)
+			return fetchValue{}, fmt.Errorf("decode CDP response: %w", err)
 		}
 		if resp.ID != id {
 			continue
 		}
 		if resp.Error != nil {
-			return Response{}, fmt.Errorf("CDP Runtime.evaluate failed: %s", resp.Error.Message)
+			return fetchValue{}, fmt.Errorf("CDP Runtime.evaluate failed: %s", resp.Error.Message)
 		}
 		if len(resp.Result.ExceptionDetails) > 0 {
-			return Response{}, fmt.Errorf("CDP Runtime.evaluate raised a page exception")
+			return fetchValue{}, fmt.Errorf("CDP Runtime.evaluate raised a page exception")
 		}
 		var value fetchValue
 		if len(resp.Result.Result.Value) == 0 {
-			return Response{}, fmt.Errorf("CDP fetch returned no value")
+			return fetchValue{}, fmt.Errorf("CDP fetch returned no value")
 		}
 		if err := json.Unmarshal(resp.Result.Result.Value, &value); err != nil {
-			return Response{}, fmt.Errorf("decode CDP fetch value: %w", err)
+			return fetchValue{}, fmt.Errorf("decode CDP fetch value: %w", err)
 		}
-		return Response{Status: value.Status, URL: value.URL, Body: []byte(value.Text)}, nil
+		return value, nil
 	}
 }
 

@@ -50,6 +50,7 @@ Keep provider formats and the archive schema in this repo. Export and transcript
 | A ChatGPT app cache sync does not move the web sync cursor | `TestFetchLiveSeededRunLeavesTheCursor`, `TestSyncWebAppCacheRunDoesNotHideOtherConversations` |
 | Browser launch fails fast on early exit without killing a reaped process, and CDP rejects foreign opened targets and userinfo-bearing URLs | `TestLaunchProfileFailsFastWhenBrowserExitsEarly`, `TestOpenRejectsOpenedTargetOutsideAllowedOrigins`, `TestSessionFetchRejectsUserinfoInURL`, `formal/tla/BrowserLaunchCDPLifecycle.tla` |
 | A browser that never opens its debugging port is stopped | `TestLaunchProfileStopsABrowserThatNeverOpensItsPort` |
+| Web sync waits until the provider page has loaded, and stops with an error when the browser or the page does not answer | `TestSessionFetchWaitsUntilThePageHasLoaded`, `TestSessionFetchGivesUp`, `TestOpenGivesUpOnABrowserThatDoesNotAnswer` |
 | Live web sync attaches only to a page of the provider | `TestResolveWebSocketURLSkipsPagesOfOtherSites` |
 | A scheduled agent fills the archive of the shell that scheduled it, and has no relative paths | `TestScheduledImportFillsTheArchiveOfTheShellThatScheduledIt`, `TestScheduledAgentHasNoRelativePaths` |
 | Scheduling never replaces an agent for another source without `--force` | `TestScheduleKeepsAnAgentThatReadsAnotherSource`, `TestScheduleLocalDefaultsKeepsAnAgentThatReadsAnotherSource` |

@@ -158,7 +158,7 @@ FirstRunLoginReturn == \* internal/app/app.go:778
                    firstRun, reusedExisting, targetOrigin, requestOrigin, cdpConn, fetchedCount, archiveWritten>>
 
 \* resolveWebSocketURL finds an existing page target whose URL satisfies originAllowed.
-CDPAttachExistingAllowed == \* internal/sync/cdp/fetch.go:232
+CDPAttachExistingAllowed == \* internal/sync/cdp/fetch.go:277
     /\ syncPhase = "cdp_resolve"
     /\ targetOrigin' = "allowed"
     /\ cdpConn' = "open"
@@ -167,7 +167,7 @@ CDPAttachExistingAllowed == \* internal/sync/cdp/fetch.go:232
                    firstRun, reusedExisting, requestOrigin, fetchedCount, archiveWritten>>
 
 \* resolveWebSocketURL opens a new target and verifies opened.URL satisfies originAllowed.
-CDPOpenTargetAllowed == \* internal/sync/cdp/fetch.go:239
+CDPOpenTargetAllowed == \* internal/sync/cdp/fetch.go:284
     /\ syncPhase = "cdp_resolve"
     /\ targetOrigin' = "allowed"
     /\ cdpConn' = "open"
@@ -176,7 +176,7 @@ CDPOpenTargetAllowed == \* internal/sync/cdp/fetch.go:239
                    firstRun, reusedExisting, requestOrigin, fetchedCount, archiveWritten>>
 
 \* resolveWebSocketURL rejects a newly opened target whose URL is outside allowedOrigins.
-CDPOpenTargetForeignRejected == \* internal/sync/cdp/fetch.go:243
+CDPOpenTargetForeignRejected == \* internal/sync/cdp/fetch.go:288
     /\ syncPhase = "cdp_resolve"
     /\ targetOrigin' = "foreign"
     /\ cdpConn' = "closed"
@@ -186,7 +186,7 @@ CDPOpenTargetForeignRejected == \* internal/sync/cdp/fetch.go:243
 
 \* FetchWithOptions allows a same-origin request without userinfo. syncWebLive writes the archive from
 \* the responses in memory and closes CDP.
-CDPFetchAllowedAndClose == \* internal/sync/cdp/fetch.go:120
+CDPFetchAllowedAndClose == \* internal/sync/cdp/fetch.go:134
     /\ syncPhase = "cdp_open"
     /\ cdpConn = "open"
     /\ targetOrigin = "allowed"
@@ -199,7 +199,7 @@ CDPFetchAllowedAndClose == \* internal/sync/cdp/fetch.go:120
                    firstRun, reusedExisting, targetOrigin>>
 
 \* FetchWithOptions rejects a foreign-origin or userinfo-bearing URL and closes CDP via defer.
-CDPFetchRejectedAndClose == \* internal/sync/cdp/fetch.go:120
+CDPFetchRejectedAndClose == \* internal/sync/cdp/fetch.go:134
     /\ syncPhase = "cdp_open"
     /\ cdpConn = "open"
     /\ requestOrigin' = "foreign_or_userinfo"
