@@ -273,7 +273,7 @@ Messages keep their indentation and blank lines. `messages` and `export markdown
 
 ## `search`
 
-Searches the FTS index.
+Searches the FTS index for whole words: `cook` does not find `cooking`. Chinese, Japanese, Thai, Lao, Khmer, and Burmese put no space between two words, and Korean joins particles to a word. A search term with letters of these scripts is found anywhere in the text. So is a term without letters or digits, such as an emoji.
 
 ```bash
 aicrawl search "known phrase"

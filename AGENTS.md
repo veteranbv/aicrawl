@@ -44,6 +44,7 @@ Keep provider formats and the archive schema in this repo. Export and transcript
 | `messages` and Markdown export fail for a conversation that is not in the archive | `TestAnUnknownConversationIsAnError` |
 | A list without entries is `[]` in JSON output, not `null` | `TestAnEmptyListIsNotNullInJSON` |
 | `--role` finds every role without `--scope` | `TestARoleNeedsNoScope` |
+| Search finds a word inside text of a script without spaces, and marks it | `TestSearchFindsAWordInsideJoinedText` |
 | `aicrawl sql` rejects writes | `TestValidateReadOnlySQL` |
 | ZIP import rejects `..` and absolute paths | `TestReadJSONSourceRejectsZipTraversal`, `TestReadJSONSourceRejectsAbsoluteZipPaths` |
 | Creating a runtime directory does not chmod an existing parent | `TestEnsurePrivateDirDoesNotChmodExistingParent` |

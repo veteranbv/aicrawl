@@ -389,7 +389,7 @@ func (a *Archive) Search(ctx context.Context, query, provider string, limit int)
 
 func (a *Archive) SearchMessages(ctx context.Context, opts SearchOptions) ([]SearchHit, error) {
 	opts = normalizeSearchOptions(opts)
-	whereSQL, args, err := searchWhere(opts)
+	snippetSQL, whereSQL, args, err := searchWhere(opts)
 	if err != nil {
 		return nil, err
 	}
@@ -406,7 +406,7 @@ func (a *Archive) SearchMessages(ctx context.Context, opts SearchOptions) ([]Sea
 		coalesce(c.title, ''), coalesce(m.created_at, ''), coalesce(m.updated_at, ''),
 		coalesce(rank, 0.0) as score,
 		coalesce(m.updated_at, m.created_at, c.updated_at, c.created_at, c.last_seen_at, '') as match_at,
-		snippet(messages_fts, 4, '[', ']', '...', 16)
+		`+snippetSQL+`
 		from messages_fts
 		join messages m on m.id = messages_fts.message_id
 		join conversations c on c.id = m.conversation_id
@@ -432,7 +432,7 @@ func (a *Archive) SearchMessages(ctx context.Context, opts SearchOptions) ([]Sea
 
 func (a *Archive) SearchConversations(ctx context.Context, opts SearchOptions) ([]ConversationSearchHit, error) {
 	opts = normalizeSearchOptions(opts)
-	whereSQL, args, err := searchWhere(opts)
+	snippetSQL, whereSQL, args, err := searchWhere(opts)
 	if err != nil {
 		return nil, err
 	}
@@ -452,7 +452,7 @@ func (a *Archive) SearchConversations(ctx context.Context, opts SearchOptions) (
 				c.message_count,
 				coalesce(rank, 0.0) as score,
 				coalesce(m.updated_at, m.created_at, c.updated_at, c.created_at, c.last_seen_at, '') as match_at,
-				snippet(messages_fts, 4, '[', ']', '...', 16) as snippet
+				`+snippetSQL+` as snippet
 			from messages_fts
 			join messages m on m.id = messages_fts.message_id
 			join conversations c on c.id = m.conversation_id
@@ -566,16 +566,45 @@ func normalizedPathMode(pathMode string) string {
 	return pathMode
 }
 
-func searchWhere(opts SearchOptions) (string, []any, error) {
+// indexSnippet marks what the index matched. literalSnippet marks ?1, for a search that does not use the
+// index for its rows.
+const (
+	indexSnippet   = "snippet(messages_fts, 4, '[', ']', '...', 16)"
+	literalSnippet = `(select case when start = 0 then substr(messages_fts.body, 1, 80) else
+		iif(start > 41, '...', '') || substr(messages_fts.body, max(start - 40, 1), min(start - 1, 40))
+		|| '[' || substr(messages_fts.body, start, length(?1)) || ']'
+		|| substr(messages_fts.body, start + length(?1), 40)
+		|| iif(length(messages_fts.body) >= start + length(?1) + 40, '...', '') end
+		from (select instr(lower(messages_fts.body), lower(?1)) as start))`
+)
+
+// searchWhere returns the expression for the snippet, the condition and the arguments of both.
+func searchWhere(opts SearchOptions) (string, string, []any, error) {
 	wordTerms, literalTerms := textnorm.SearchTerms(opts.Query)
 	if len(wordTerms) == 0 && len(literalTerms) == 0 {
-		return "", nil, fmt.Errorf("search query is empty")
+		return "", "", nil, fmt.Errorf("search query is empty")
 	}
-	var where []string
+	var where, indexed, joined []string
 	var args []any
-	if len(wordTerms) > 0 {
+	for _, term := range wordTerms {
+		if textnorm.RunsTogether(term) {
+			joined = append(joined, term)
+		} else {
+			indexed = append(indexed, term)
+		}
+	}
+	snippet := indexSnippet
+	if len(indexed) > 0 {
 		where = append(where, "messages_fts match ?")
-		args = append(args, textnorm.FTS5Query(wordTerms))
+		args = append(args, textnorm.FTS5Query(indexed))
+	} else {
+		snippet = literalSnippet
+		args = append(args, append(joined, literalTerms...)[0])
+	}
+	for _, term := range joined {
+		where = append(where, `(messages_fts.rowid in (select rowid from messages_fts where messages_fts match ?)
+			or messages_fts.body like ? escape '\')`)
+		args = append(args, textnorm.FTS5Query([]string{term}), "%"+textnorm.EscapeLike(term)+"%")
 	}
 	for _, term := range literalTerms {
 		where = append(where, `messages_fts.body like ? escape '\'`)
@@ -596,7 +625,7 @@ func searchWhere(opts SearchOptions) (string, []any, error) {
 		where = append(where, "messages_fts.role not in ('user', 'assistant', 'unknown', 'attachment')")
 	case "all":
 	default:
-		return "", nil, fmt.Errorf("unsupported search scope %q", opts.Scope)
+		return "", "", nil, fmt.Errorf("unsupported search scope %q", opts.Scope)
 	}
 	if opts.Role != "" && opts.Role != "all" {
 		where = append(where, "messages_fts.role = ?")
@@ -610,7 +639,7 @@ func searchWhere(opts SearchOptions) (string, []any, error) {
 		))`)
 	case "all":
 	default:
-		return "", nil, fmt.Errorf("unsupported message path %q", opts.PathMode)
+		return "", "", nil, fmt.Errorf("unsupported message path %q", opts.PathMode)
 	}
 	if opts.Since != "" {
 		where = append(where, "coalesce(m.updated_at, m.created_at, c.updated_at, c.created_at, c.last_seen_at, '') >= ?")
@@ -620,10 +649,7 @@ func searchWhere(opts SearchOptions) (string, []any, error) {
 		where = append(where, "coalesce(m.updated_at, m.created_at, c.updated_at, c.created_at, c.last_seen_at, '') <= ?")
 		args = append(args, opts.Until)
 	}
-	if len(where) == 0 {
-		return "", nil, fmt.Errorf("search query is empty")
-	}
-	return strings.Join(where, " and "), args, nil
+	return snippet, strings.Join(where, " and "), args, nil
 }
 
 func scopeForRole(role string) string {
