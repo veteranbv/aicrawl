@@ -152,6 +152,8 @@ Columns:
 - `role` unindexed.
 - `body`: indexed normalized text.
 
+SQLite cannot look up a row by an unindexed column, so finding the rows of one conversation reads the whole table. An import does that only for a conversation whose text has changed.
+
 The tokenizer is `unicode61`. User queries are normalized and safely quoted by `internal/textnorm` so reserved FTS terms are treated as search terms.
 
 ### `sync_state`
