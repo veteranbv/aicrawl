@@ -1816,6 +1816,27 @@ func TestSyncWebCappedRunsReachEveryConversation(t *testing.T) {
 	}
 }
 
+func TestSyncWebWithoutAccessTokenFailsAndMissesNothing(t *testing.T) {
+	for name, requested := range map[string]string{"logged out": "backend-api", "for one conversation": "conversation/c2"} {
+		t.Run(name, func(t *testing.T) {
+			feed := &fakeFeed{provider: "chatgpt", ids: []string{"c1"}}
+			sync, archived := feed.start(t)
+			sync()
+
+			feed.ids, feed.noToken = []string{"c1", "c2", "c3"}, requested
+			err := New().Run(context.Background(), []string{"sync", "web", "--provider", "chatgpt", "--cdp-url", feed.url})
+			if err == nil || !strings.Contains(err.Error(), "log in") {
+				t.Fatalf("err = %v, want one that asks to log in", err)
+			}
+			feed.noToken = ""
+			sync()
+			if got := archived(); got != "c1 c2 c3" {
+				t.Fatalf("archived = %q after the login, want every conversation", got)
+			}
+		})
+	}
+}
+
 func TestSyncWebTextOutputHasTheWarnings(t *testing.T) {
 	for _, provider := range []string{"chatgpt", "claude"} {
 		t.Run(provider, func(t *testing.T) {
@@ -2280,8 +2301,9 @@ func newFakeChatGPTCDPServer(t *testing.T) *httptest.Server {
 type fakeFeed struct {
 	provider string
 	ids      []string
-	sameTime int  // the first ids that share one update time
-	untimed  bool // leave update times out
+	sameTime int    // the first ids that share one update time
+	untimed  bool   // leave update times out
+	noToken  string // the last part of the URL for which the page gets no access token
 	details  []string
 	url      string // set by start
 }
@@ -2373,6 +2395,9 @@ func (f *fakeFeed) start(t *testing.T) (sync func(args ...string) archive.Import
 				return
 			}
 			value := map[string]any{"status": 200, "url": pageURL, "text": f.respond(cmd.Params.Expression)}
+			if f.noToken != "" && strings.Contains(cmd.Params.Expression, "/"+f.noToken) {
+				value = map[string]any{"noToken": true, "status": 200}
+			}
 			data, _ = json.Marshal(map[string]any{"id": cmd.ID, "result": map[string]any{"result": map[string]any{"type": "object", "value": value}}})
 			if err := conn.Write(context.Background(), websocket.MessageText, data); err != nil {
 				return

@@ -111,3 +111,27 @@ func TestOpenGivesUpOnABrowserThatDoesNotAnswer(t *testing.T) {
 		t.Fatalf("err = %v, want an error soon", err)
 	}
 }
+
+func TestSessionFetchNeedsTheAccessToken(t *testing.T) {
+	for name, page := range map[string]struct {
+		status int
+		want   string
+	}{
+		"logged out":              {200, "log in"},
+		"the token request fails": {429, "HTTP status 429"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			session := openFakePage(t, func(_ int, expression string) any {
+				check := strings.Index(expression, "if (!token) {\n      return {noToken: true, status: authResponse.status};")
+				if check < 0 || check > strings.Index(expression, "await fetch(\"https://") {
+					t.Errorf("the page does not stop without a token: %s", expression)
+				}
+				return map[string]any{"noToken": true, "status": page.status}
+			})
+			_, err := session.FetchWithOptions(context.Background(), "https://claude.ai/api/organizations", FetchOptions{BearerTokenFromAuthSession: true})
+			if err == nil || !strings.Contains(err.Error(), page.want) {
+				t.Fatalf("err = %v, want one that says %q", err, page.want)
+			}
+		})
+	}
+}

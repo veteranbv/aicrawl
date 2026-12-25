@@ -154,6 +154,8 @@ With `--profile` and no `--cdp-url`, non-dry-run mode launches Chrome/Chromium/M
 
 A sync waits up to 30 seconds for the provider page to load. It stops with an error if the page does not load in that time, or does not answer a request within 2 minutes.
 
+A ChatGPT sync needs the access token of the logged-in browser session. If the page gets none, the sync stops with an error and leaves the archive and the cursor alone.
+
 `--max-conversations` bounds how many conversations one live web sync fetches, newest first. It defaults to `50`. When more are left, the run prints a warning and the next run continues where it stopped, after fetching anything newer.
 
 With `--dry-run`, the command does not write the archive. It reports:
