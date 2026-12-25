@@ -45,6 +45,7 @@ Keep provider formats and the archive schema in this repo. Export and transcript
 | Markdown export continues past one page of conversations | `TestExportMarkdownExportsPastIterationBatch` |
 | ChatGPT CDP fetch builds a bearer header inside the page | `TestSessionFetchWithAuthSessionBuildsBearerHeaderInPage` |
 | A ChatGPT sync without an access token fails, and the next run misses nothing | `TestSessionFetchNeedsTheAccessToken`, `TestSyncWebWithoutAccessTokenFailsAndMissesNothing` |
+| A web page or an unknown list instead of an answer of the provider API fails the sync | `TestFetchLiveFailsOnAnswersThatAreNotFromTheAPI` |
 | Live web sync lists whole pages without skipping an item, keeps `provider_updated_at` cursors monotonic, and commits archive rows + cursor + statuses atomically | `TestFetchLivePaginationReachesItemsPastInaccessibleDetails`, `TestFetchLiveCursorDoesNotRegressOrAdvancePastCap`, `TestImportStreamWithSyncCommitsAtomicallyAndPreservesMonotonicCursor`, `formal/tla/WebSyncCursorLifecycle.tla` |
 | A live web sync that stops at `--max-conversations` never marks an unfetched conversation as synced, and later runs fetch the rest | `TestFetchLiveCappedRunsNeverSkipAConversation`, `TestFetchLiveRepeatedPageLeavesTheCursor`, `TestSyncWebCappedRunsReachEveryConversation`, `TestSyncStateKeepsTheBackfillUntilARunFinishes`, `formal/tla/WebSyncBackfillLifecycle.tla` |
 | A web sync shows its warnings in the text output too, for example that it stopped at its limit | `TestSyncWebTextOutputHasTheWarnings` |

@@ -218,7 +218,7 @@ func FetchLiveWithCursor(ctx context.Context, fetcher Fetcher, opts LiveOptions)
 			if err != nil {
 				return LiveResult{}, fmt.Errorf("fetch Claude conversation detail: %w", err)
 			}
-			if inaccessibleStatus(detailResp.Status) {
+			if inaccessible(detailResp) {
 				result.SkippedDetails = append(result.SkippedDetails, SkippedDetail{ID: item.ID, Status: detailResp.Status})
 				continue
 			}
@@ -320,7 +320,7 @@ func extractConversationIDs(data []byte, arrayKeys ...string) ([]string, error) 
 			}
 		}
 	}
-	return ids, nil
+	return ids, websync.CheckList(rawItems, len(ids))
 }
 
 func extractConversationItems(data []byte, timestampKeys []string, arrayKeys ...string) ([]websync.Item, error) {
@@ -346,7 +346,7 @@ func extractConversationItems(data []byte, timestampKeys []string, arrayKeys ...
 			items = append(items, item)
 		}
 	}
-	return items, nil
+	return items, websync.CheckList(rawItems, len(items))
 }
 
 func timestampField(object map[string]json.RawMessage, keys []string) string {
@@ -400,6 +400,7 @@ func formatUnixFloat(value float64) (string, bool) {
 	return timefmt.FormatUTC(time.Unix(int64(sec), int64(frac*1e9))), true
 }
 
+// extractArray returns nil if the payload has no list.
 func extractArray(payload any, keys ...string) []json.RawMessage {
 	switch value := payload.(type) {
 	case []any:
@@ -489,6 +490,7 @@ func okStatus(status int) bool {
 	return status >= 200 && status < 300
 }
 
-func inaccessibleStatus(status int) bool {
-	return status == 403 || status == 404 || status == 410
+// inaccessible reports whether the provider says that a conversation is not there for this account.
+func inaccessible(resp FetchResponse) bool {
+	return (resp.Status == 403 || resp.Status == 404 || resp.Status == 410) && !websync.IsWebPage(resp.Body)
 }
