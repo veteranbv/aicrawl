@@ -39,6 +39,11 @@ func (a *Archive) ExportMarkdownWithOptions(ctx context.Context, opts MarkdownEx
 	if opts.PathMode != "current" && opts.PathMode != "all" {
 		return 0, fmt.Errorf("message path must be current or all")
 	}
+	if opts.ConversationID != "" {
+		if err := a.requireConversation(ctx, opts.ConversationID); err != nil {
+			return 0, err
+		}
+	}
 	if err := ensureExportDir(opts.OutDir); err != nil {
 		return 0, err
 	}

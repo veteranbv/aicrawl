@@ -41,6 +41,7 @@ Keep provider formats and the archive schema in this repo. Export and transcript
 | The archive is the configured file, and it and its WAL files are readable by the owner only | `TestOpenUsesTheConfiguredFile`, `TestOpenKeepsTheArchivePrivate` |
 | An option with a blank value is an error, and never does what the command does without it | `TestAnOptionWithoutAValueIsAnError` |
 | A config file that is named and does not exist never leads to the default archive | `TestAMissingConfigFileIsNotTheDefaultOne` |
+| `messages` and Markdown export fail for a conversation that is not in the archive | `TestAnUnknownConversationIsAnError` |
 | `aicrawl sql` rejects writes | `TestValidateReadOnlySQL` |
 | ZIP import rejects `..` and absolute paths | `TestReadJSONSourceRejectsZipTraversal`, `TestReadJSONSourceRejectsAbsoluteZipPaths` |
 | Creating a runtime directory does not chmod an existing parent | `TestEnsurePrivateDirDoesNotChmodExistingParent` |

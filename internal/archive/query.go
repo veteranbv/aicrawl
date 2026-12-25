@@ -272,10 +272,26 @@ func (a *Archive) MessagesWithOptions(ctx context.Context, opts MessageOptions) 
 	return rows[start:end], nil
 }
 
+// requireConversation returns an error if the archive does not have a conversation. An empty answer
+// would look like a conversation without messages.
+func (a *Archive) requireConversation(ctx context.Context, conversationID string) error {
+	var found bool
+	if err := a.DB().QueryRowContext(ctx, `select exists (select 1 from conversations where id = ?)`, conversationID).Scan(&found); err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("conversation %q is not in the archive, `aicrawl conversations` lists the ids", conversationID)
+	}
+	return nil
+}
+
 func (a *Archive) conversationMessages(ctx context.Context, opts MessageOptions) ([]MessageRow, error) {
 	conversationID := opts.ConversationID
 	if strings.TrimSpace(conversationID) == "" {
 		return nil, fmt.Errorf("conversation id is required")
+	}
+	if err := a.requireConversation(ctx, conversationID); err != nil {
+		return nil, err
 	}
 	pathMode := normalizedPathMode(opts.PathMode)
 	where := "where conversation_id = ?"

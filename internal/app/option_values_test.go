@@ -105,3 +105,30 @@ func TestAMissingConfigFileIsNotTheDefaultOne(t *testing.T) {
 		t.Fatalf("the default archive has %d conversations, want 2", got)
 	}
 }
+
+func TestAnUnknownConversationIsAnError(t *testing.T) {
+	dir := importTwoChats(t)
+	out := filepath.Join(dir, "exported")
+	for _, args := range [][]string{
+		{"messages", "--conversation"},
+		{"messages", "--around", "m", "--conversation"},
+		{"export", "markdown", "--out", out, "--conversation"},
+		{"export", "markdown", "--out", out, "--query", "synthetic", "--conversation"},
+	} {
+		if output, err := runCLI(t, append(args, "chatgpt:on")...); err == nil || !strings.Contains(err.Error(), `"chatgpt:on" is not in the archive`) || output != "" {
+			t.Errorf("%q: output %q, error %v", args, output, err)
+		}
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Errorf("an export of nothing made its folder: %v", err)
+	}
+	for _, args := range [][]string{
+		{"messages", "--conversation"},
+		{"export", "markdown", "--out", out, "--conversation"},
+		{"export", "markdown", "--out", out, "--query", "pears", "--conversation"},
+	} {
+		if output, err := runCLI(t, append(args, "chatgpt:one")...); err != nil || output == "" {
+			t.Errorf("%q: output %q, error %v", args, output, err)
+		}
+	}
+}
