@@ -1226,6 +1226,11 @@ func (a *App) messages(ctx context.Context, globals globalOptions, args []string
 		if err := writeTextLine(a.stdout, "[%s] %s", row.Role, row.Text); err != nil {
 			return err
 		}
+		for _, attachment := range row.Attachments {
+			if err := writeTextLine(a.stdout, "[%s] %s", strings.TrimSpace("attachment "+attachment.Filename), attachment.Text); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

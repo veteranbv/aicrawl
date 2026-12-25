@@ -330,7 +330,43 @@ func (a *Archive) conversationMessages(ctx context.Context, opts MessageOptions)
 		row.IsCurrentPath = current != 0
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := a.addAttachments(ctx, opts, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// addAttachments gives each message its attachments, in the order of the source.
+func (a *Archive) addAttachments(ctx context.Context, opts MessageOptions, messages []MessageRow) error {
+	rows, err := a.DB().QueryContext(ctx, `select a.message_id, a.provider, a.id, a.kind, coalesce(a.filename, ''),
+		coalesce(a.mime_type, ''), a.text, a.raw_payload
+		from messages m join attachments a on a.message_id = m.id
+		where m.conversation_id = ?
+		order by a.kind, length(a.id), a.id`, opts.ConversationID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	attachments := map[string][]AttachmentRow{}
+	for rows.Next() {
+		var messageID, provider string
+		var row AttachmentRow
+		var raw sql.RawBytes
+		if err := rows.Scan(&messageID, &provider, &row.ID, &row.Kind, &row.Filename, &row.MimeType, &row.Text, &raw); err != nil {
+			return err
+		}
+		if opts.OriginalText != nil {
+			row.Text = displayText(row.Text, opts.OriginalText(provider, raw))
+		}
+		attachments[messageID] = append(attachments[messageID], row)
+	}
+	for i := range messages {
+		messages[i].Attachments = attachments[messages[i].ID]
+	}
+	return rows.Err()
 }
 
 // displayText returns the original text if it is the text that was archived, and the stored search

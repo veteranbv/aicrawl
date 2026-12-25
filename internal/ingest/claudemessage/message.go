@@ -20,6 +20,14 @@ func Text(message map[string]json.RawMessage) string {
 	return strings.Join(parts, "\n\n")
 }
 
+// AttachmentText returns the text of an attached file or of a pasted text.
+func AttachmentText(attachment map[string]json.RawMessage) string {
+	if text := localtext.StringField(attachment, "text"); text != "" {
+		return text
+	}
+	return localtext.StringField(attachment, "extracted_content")
+}
+
 // visibleText leaves out tool calls, tool output and thinking, and reports whether there were any.
 func visibleText(raw json.RawMessage) (parts []string, internal bool) {
 	var blocks []json.RawMessage

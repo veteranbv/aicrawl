@@ -331,7 +331,7 @@ func parseAttachmentArray(object map[string]json.RawMessage, field, conversation
 			Kind:           field,
 			Filename:       firstStringField(attachmentObject, "file_name", "filename", "name"),
 			MimeType:       firstStringField(attachmentObject, "mime_type", "content_type"),
-			Text:           firstStringField(attachmentObject, "text", "extracted_content"),
+			Text:           claudemessage.AttachmentText(attachmentObject),
 			RawPayload:     raw,
 		})
 	}

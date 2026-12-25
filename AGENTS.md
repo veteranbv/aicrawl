@@ -48,6 +48,7 @@ Keep provider formats and the archive schema in this repo. Export and transcript
 | ZIP import rejects `..` and absolute paths | `TestReadJSONSourceRejectsZipTraversal`, `TestReadJSONSourceRejectsAbsoluteZipPaths` |
 | Creating a runtime directory does not chmod an existing parent | `TestEnsurePrivateDirDoesNotChmodExistingParent` |
 | `messages` and Markdown export show the text as the provider wrote it, for every provider, and only if it matches the archived text | `TestMessagesAndMarkdownKeepTheLayoutOfEveryProvider`, `TestDisplayText` |
+| `messages` and Markdown export show the attachments of a message, in their order and layout | `TestMessagesAndMarkdownShowAttachments` |
 | Markdown export continues past one page of conversations | `TestExportMarkdownExportsPastIterationBatch` |
 | ChatGPT CDP fetch builds a bearer header inside the page | `TestSessionFetchWithAuthSessionBuildsBearerHeaderInPage` |
 | A ChatGPT sync without an access token fails, and the next run misses nothing | `TestSessionFetchNeedsTheAccessToken`, `TestSyncWebWithoutAccessTokenFailsAndMissesNothing` |

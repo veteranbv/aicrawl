@@ -267,6 +267,8 @@ An id that is not in the archive is an error, also for `export markdown`.
 
 Use `--path all` to include non-current branches when they are stored. A Claude export does not say which branch is the current one, so for a Claude conversation with branches `current` lists every message too.
 
+The attachments of a message follow it, with the text that the provider took out of a file or that was pasted. Only Claude exports and web sync have them. An attachment without text, such as an image, shows its name.
+
 Messages keep their indentation and blank lines. `messages` and `export markdown` read the text from the raw payload. If that text does not match the text that was archived, they show the search text, which has no layout.
 
 ## `search`
@@ -331,6 +333,8 @@ Defaults:
 - query sort: `recent` when `--query` is used
 
 `--role`, `--scope`, and `--sort` require `--query` for Markdown export.
+
+The text of an attachment is a code block under its message.
 
 ## `crawlbar manifest`
 
