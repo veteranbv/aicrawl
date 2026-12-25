@@ -37,7 +37,7 @@ func ValidateReadOnlySQL(query string) (string, error) {
 	}
 	identIndex := 0
 	var firstIdent string
-	for _, token := range tokens {
+	for i, token := range tokens {
 		if token.kind != sqlTokenIdent {
 			continue
 		}
@@ -46,7 +46,9 @@ func ValidateReadOnlySQL(query string) (string, error) {
 		} else if token.text == "pragma" {
 			return "", fmt.Errorf("only read-only SELECT, WITH, and safe PRAGMA statements are allowed")
 		}
-		if forbiddenSQLToken(token.text) {
+		// REPLACE writes only as a statement or after INSERT OR and UPDATE OR. replace() returns a text.
+		isFunction := token.text == "replace" && i+1 < len(tokens) && tokens[i+1].kind == sqlTokenLParen
+		if forbiddenSQLToken(token.text) && !isFunction {
 			return "", fmt.Errorf("only read-only SELECT, WITH, and safe PRAGMA statements are allowed")
 		}
 		identIndex++

@@ -1,7 +1,6 @@
 package app
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 )
@@ -31,30 +30,24 @@ func extractGlobalOptions(args []string) ([]string, globalOptions, error) {
 			opts.version = true
 		case arg == "--json":
 			opts.format = "json"
-		case arg == "--format":
-			if i+1 >= len(args) {
-				return nil, opts, errors.New("--format requires a value")
+		case arg == "--format" || strings.HasPrefix(arg, "--format="):
+			value, last, err := optionValue(args, i)
+			if err != nil {
+				return nil, opts, err
 			}
-			i++
-			opts.format = args[i]
-		case strings.HasPrefix(arg, "--format="):
-			opts.format = strings.TrimPrefix(arg, "--format=")
-		case arg == "--config":
-			if i+1 >= len(args) {
-				return nil, opts, errors.New("--config requires a value")
+			opts.format, i = value, last
+		case arg == "--config" || strings.HasPrefix(arg, "--config="):
+			value, last, err := optionValue(args, i)
+			if err != nil {
+				return nil, opts, err
 			}
-			i++
-			opts.configPath = args[i]
-		case strings.HasPrefix(arg, "--config="):
-			opts.configPath = strings.TrimPrefix(arg, "--config=")
+			opts.configPath, i = value, last
 		default:
 			out = append(out, arg)
 		}
 	}
 	switch opts.format {
-	case "", "text":
-		opts.format = "text"
-	case "json":
+	case "text", "json":
 	default:
 		return nil, opts, fmt.Errorf("unsupported format %q", opts.format)
 	}
@@ -95,16 +88,28 @@ func parseOptions(args []string, boolNames map[string]bool, valueNames map[strin
 		if !valueNames[name] {
 			return parsedOptions{}, fmt.Errorf("unknown option --%s", name)
 		}
-		if !hasValue {
-			if i+1 >= len(args) {
-				return parsedOptions{}, fmt.Errorf("--%s requires a value", name)
-			}
-			i++
-			value = args[i]
+		value, last, err := optionValue(args, i)
+		if err != nil {
+			return parsedOptions{}, err
 		}
-		parsed.values[name] = value
+		parsed.values[name], i = value, last
 	}
 	return parsed, nil
+}
+
+// optionValue returns the value of the option at args[i], and the index of the argument that holds it.
+// A blank value is an error. It comes from an empty shell variable, and a command that ignored it would
+// do something else than asked, such as export every conversation.
+func optionValue(args []string, i int) (string, int, error) {
+	option, value, hasValue := strings.Cut(args[i], "=")
+	if !hasValue && i+1 < len(args) {
+		i++
+		value = args[i]
+	}
+	if strings.TrimSpace(value) == "" {
+		return "", i, fmt.Errorf("%s requires a value", option)
+	}
+	return value, i, nil
 }
 
 func boolSet(names ...string) map[string]bool {

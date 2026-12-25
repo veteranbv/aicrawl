@@ -473,7 +473,7 @@ func (a *App) importPath(ctx context.Context, globals globalOptions, parsed pars
 	if isDir && !supportsDirectoryImport(provider) {
 		return withExitCode(2, fmt.Errorf("directory import requires provider openclaw, codex, gemini, claude-code, cursor, or hermes"))
 	}
-	rt, err := resolveRuntime(globals.configPath, true)
+	rt, err := archiveRuntime(globals.configPath, true)
 	if err != nil {
 		return err
 	}
@@ -690,7 +690,7 @@ func (a *App) syncWeb(ctx context.Context, globals globalOptions, args []string)
 	if err != nil {
 		return withExitCode(2, err)
 	}
-	rt, err := resolveRuntime(globals.configPath, !dryRun)
+	rt, err := archiveRuntime(globals.configPath, !dryRun)
 	if err != nil {
 		return err
 	}
@@ -1439,7 +1439,7 @@ func (a *App) crawlbar(ctx context.Context, globals globalOptions, args []string
 		outPath = defaultCrawlBarManifestPath()
 	}
 	outPath = expandPath(outPath)
-	rt, err := resolveRuntime(globals.configPath, false)
+	rt, err := archiveRuntime(globals.configPath, false)
 	if err != nil {
 		return err
 	}
@@ -1470,7 +1470,7 @@ func (a *App) crawlbar(ctx context.Context, globals globalOptions, args []string
 }
 
 func (a *App) openReadOnlyArchive(ctx context.Context, globals globalOptions) (*archive.Archive, error) {
-	rt, err := resolveRuntime(globals.configPath, false)
+	rt, err := archiveRuntime(globals.configPath, false)
 	if err != nil {
 		return nil, err
 	}
@@ -1591,11 +1591,8 @@ func searchSort(value string) (string, error) {
 }
 
 func searchScope(value string) (string, error) {
-	if value == "" {
-		return "visible", nil
-	}
 	switch value {
-	case "visible", "transcript", "attachments", "internal", "all":
+	case "", "visible", "transcript", "attachments", "internal", "all":
 		return value, nil
 	default:
 		return "", fmt.Errorf("--scope must be visible, transcript, attachments, internal, or all")

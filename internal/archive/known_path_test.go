@@ -58,6 +58,9 @@ func TestCurrentPathIsEmptyWhenEveryMessageIsKnownToBeOffIt(t *testing.T) {
 			if err != nil {
 				t.Fatalf("search: %v", err)
 			}
+			if rows == nil {
+				t.Fatalf("messages = nil, which is null in JSON, want an empty list")
+			}
 			if got := strings.Join(listed, " "); got != tc.want || len(hits) != len(rows) {
 				t.Fatalf("current path has messages %q and %d search hits, want %q in both", got, len(hits), tc.want)
 			}

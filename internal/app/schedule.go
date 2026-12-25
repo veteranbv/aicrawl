@@ -105,7 +105,7 @@ func resolveLaunchdCommand(globals globalOptions, parsed parsedOptions) (launchd
 	if err != nil {
 		return launchdCommand{}, withExitCode(2, fmt.Errorf("--aicrawl-bin: %w", err))
 	}
-	rt, err := resolveRuntime(globals.configPath, true)
+	rt, err := archiveRuntime(globals.configPath, true)
 	if err != nil {
 		return launchdCommand{}, err
 	}
@@ -169,6 +169,7 @@ func (a *App) scheduleLaunchdLocalDefaults(ctx context.Context, globals globalOp
 	result := launchdBatchResult{
 		Mode:            "local_defaults",
 		IntervalSeconds: intervalSeconds,
+		Results:         []launchdResult{},
 		NextSteps: []string{
 			"Load the generated LaunchAgents with launchctl when you are ready.",
 			"Only roots that existed when this command ran were scheduled.",

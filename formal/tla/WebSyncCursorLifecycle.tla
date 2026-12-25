@@ -10,6 +10,7 @@
 \* until they are committed.
 \* WebSyncBackfillLifecycle follows the individual conversations.
 \* How a source is hashed, and so when an import is skipped, is not modeled.
+\* A run that is refused because of its options or a missing config file ends before the model starts.
 \* Neither is which copy of a conversation the archive keeps, how its text gets into the search
 \* index in the same transaction, nor what a command prints,
 \* such as the warning of a run that stops at its limit.

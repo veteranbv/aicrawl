@@ -126,7 +126,7 @@ flowchart LR
   Filters --> Results["message or conversation results"]
 ```
 
-`aicrawl search` defaults to visible current-path content. Visible content includes user, assistant, unknown transcript text, and attachment text. Internal roles such as system, developer, and tool are searchable only when requested with `--scope internal` or `--scope all`.
+`aicrawl search` defaults to visible current-path content. Visible content includes user, assistant, unknown transcript text, and attachment text. Internal roles such as system, developer, and tool are searchable only when requested with `--role`, `--scope internal`, or `--scope all`.
 
 FTS reserved words and operators such as `AND`, `OR`, `NOT`, `NEAR`, and `*` are handled as user search terms rather than accidental FTS syntax.
 

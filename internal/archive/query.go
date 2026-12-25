@@ -171,7 +171,7 @@ func (a *Archive) ConversationsFiltered(ctx context.Context, filter Conversation
 		return nil, err
 	}
 	defer rows.Close()
-	var out []ConversationRow
+	out := []ConversationRow{}
 	for rows.Next() {
 		var row ConversationRow
 		if err := rows.Scan(&row.ID, &row.Provider, &row.RawID, &row.Title, &row.CreatedAt, &row.UpdatedAt, &row.MessageCount); err != nil {
@@ -272,10 +272,26 @@ func (a *Archive) MessagesWithOptions(ctx context.Context, opts MessageOptions) 
 	return rows[start:end], nil
 }
 
+// requireConversation returns an error if the archive does not have a conversation. An empty answer
+// would look like a conversation without messages.
+func (a *Archive) requireConversation(ctx context.Context, conversationID string) error {
+	var found bool
+	if err := a.DB().QueryRowContext(ctx, `select exists (select 1 from conversations where id = ?)`, conversationID).Scan(&found); err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("conversation %q is not in the archive, `aicrawl conversations` lists the ids", conversationID)
+	}
+	return nil
+}
+
 func (a *Archive) conversationMessages(ctx context.Context, opts MessageOptions) ([]MessageRow, error) {
 	conversationID := opts.ConversationID
 	if strings.TrimSpace(conversationID) == "" {
 		return nil, fmt.Errorf("conversation id is required")
+	}
+	if err := a.requireConversation(ctx, conversationID); err != nil {
+		return nil, err
 	}
 	pathMode := normalizedPathMode(opts.PathMode)
 	where := "where conversation_id = ?"
@@ -299,7 +315,7 @@ func (a *Archive) conversationMessages(ctx context.Context, opts MessageOptions)
 		return nil, err
 	}
 	defer rows.Close()
-	var out []MessageRow
+	out := []MessageRow{}
 	for rows.Next() {
 		var row MessageRow
 		var current int
@@ -364,7 +380,7 @@ func (a *Archive) SearchMessages(ctx context.Context, opts SearchOptions) ([]Sea
 		return nil, err
 	}
 	defer rows.Close()
-	var out []SearchHit
+	out := []SearchHit{}
 	for rows.Next() {
 		var hit SearchHit
 		var matchAt string
@@ -433,7 +449,7 @@ func (a *Archive) SearchConversations(ctx context.Context, opts SearchOptions) (
 		return nil, err
 	}
 	defer rows.Close()
-	var out []ConversationSearchHit
+	out := []ConversationSearchHit{}
 	for rows.Next() {
 		var hit ConversationSearchHit
 		var roles string
@@ -451,7 +467,11 @@ func (a *Archive) SearchConversations(ctx context.Context, opts SearchOptions) (
 }
 
 func (a *Archive) Query(ctx context.Context, query string, args ...any) (store.QueryResult, error) {
-	return a.store.Query(ctx, query, args...)
+	result, err := a.store.Query(ctx, query, args...)
+	if result.Rows == nil {
+		result.Rows = [][]any{}
+	}
+	return result, err
 }
 
 func conversationWhere(filter ConversationFilter, lastID string, args *[]any) (string, error) {
@@ -490,7 +510,11 @@ func normalizeSearchOptions(opts SearchOptions) SearchOptions {
 		opts.Role = "all"
 	}
 	if opts.Scope == "" {
-		opts.Scope = "visible"
+		// A role says what to search. The visible scope would leave out tool, system and developer.
+		opts.Scope = "all"
+		if opts.Role == "all" {
+			opts.Scope = "visible"
+		}
 	}
 	opts.PathMode = normalizedPathMode(opts.PathMode)
 	if opts.Sort == "" {

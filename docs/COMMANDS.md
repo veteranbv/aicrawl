@@ -32,9 +32,11 @@ Global options:
 
 ## Global Options
 
-- `--config <path>`: read or write a specific config file. If omitted, `AICRAWL_CONFIG` or platform defaults are used.
-- `--json`: request JSON output where the command supports it.
+- `--config <path>`: read or write a specific config file. If omitted, `AICRAWL_CONFIG` or platform defaults are used. If a file that you name does not exist, commands that use the archive stop with an error instead of using the default archive. `aicrawl --config <path> init` creates the file.
+- `--json`: request JSON output where the command supports it. A list without entries is `[]`.
 - `--help`: print help and exit.
+
+An option with an empty or blank value is an error, for example `--query "$TEXT"` when `TEXT` is not set.
 
 ## `version`
 
@@ -261,6 +263,8 @@ Defaults:
 - path: `current`
 - context around a message: `5` before and `5` after
 
+An id that is not in the archive is an error, also for `export markdown`.
+
 Use `--path all` to include non-current branches when they are stored. A Claude export does not say which branch is the current one, so for a Claude conversation with branches `current` lists every message too.
 
 Messages keep their indentation and blank lines. `messages` and `export markdown` read the text from the raw payload. If that text does not match the text that was archived, they show the search text, which has no layout.
@@ -283,7 +287,7 @@ Defaults:
 
 - group: `messages`
 - provider: `all`
-- scope: `visible`
+- scope: `visible`, or `all` with `--role`
 - role: `all`
 - path: `current`
 - sort: `relevance`
@@ -306,7 +310,7 @@ aicrawl sql "select count(*) from messages"
 aicrawl sql "pragma user_version" --json
 ```
 
-Allowed statement families are `SELECT`, `WITH`, and a small allowlist of safe `PRAGMA` statements. Mutating SQL is rejected before execution, and the database is opened read-only.
+Allowed statement families are `SELECT`, `WITH`, and a small allowlist of safe `PRAGMA` statements. Mutating SQL is rejected before execution, and the database is opened read-only. The `replace()` function is allowed, the `REPLACE` statement is not.
 
 ## `export markdown`
 
@@ -323,7 +327,7 @@ Defaults:
 
 - provider: `all`
 - path: `all`
-- query scope: `visible` when `--query` is used
+- query scope: `visible` when `--query` is used, or `all` with `--role`
 - query sort: `recent` when `--query` is used
 
 `--role`, `--scope`, and `--sort` require `--query` for Markdown export.

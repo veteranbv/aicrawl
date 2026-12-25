@@ -25,6 +25,8 @@ func FuzzValidateReadOnlySQL(f *testing.F) {
 		"pragma user_version = 99",
 		"pragma user_version(99)",
 		"pragma writable_schema = 1",
+		"select replace(text, 'a', 'b') from messages",
+		"with x as (select 1) replace into providers select 'x', 'x', 'x'",
 		"delete from messages",
 		"with deleted as (delete from messages returning *) select * from deleted",
 		"with x as (select 1) delete/**/from messages",
@@ -99,6 +101,9 @@ func FuzzValidateReadOnlySQL(f *testing.F) {
 		}
 		for i, tok := range tokens {
 			if tok.kind != sqlTokenIdent {
+				continue
+			}
+			if tok.text == "replace" && i+1 < len(tokens) && tokens[i+1].kind == sqlTokenLParen {
 				continue
 			}
 			if forbiddenKeywords[tok.text] {
