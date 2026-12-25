@@ -42,6 +42,12 @@ func TestARoleNeedsNoScope(t *testing.T) {
 			t.Errorf("export with --role %s: %d files, %q, %v", role, len(files), out, err)
 		}
 	}
+	for option, value := range map[string]string{"--role": "attachment", "--scope": "attachments"} {
+		out, err := runCLI(t, "export", "markdown", "--out", filepath.Join(dir, value), "--query", "apples", option, value)
+		if files, _ := os.ReadDir(filepath.Join(dir, value)); err != nil || len(files) != 0 {
+			t.Errorf("export with %s %s: %d files, %q, %v, want none", option, value, len(files), out, err)
+		}
+	}
 	for _, args := range [][]string{{}, {"--role", "all"}, {"--scope", "visible"}} {
 		if got := roles(args...); got != "assistant user" && got != "user assistant" {
 			t.Errorf("search %q finds %q, want only visible messages", args, got)

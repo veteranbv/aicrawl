@@ -912,6 +912,8 @@ func TestValidateReadOnlySQL(t *testing.T) {
 		"with x as (select 1) replace into providers select 'x', 'x', 'x'",
 		"with x as (select 1) insert or replace into providers select 'x', 'x', 'x'",
 		"select replace from messages",
+		"with x as (select 1) insert(a) select 1",
+		"select drop(1)",
 		"select 1; select 2",
 		"pragma writable_schema = 1",
 		"pragma user_version = 99",

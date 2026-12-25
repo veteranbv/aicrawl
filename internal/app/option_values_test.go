@@ -58,6 +58,19 @@ func TestAnOptionWithoutAValueIsAnError(t *testing.T) {
 	}
 }
 
+func TestAnOptionTakesItsValueInBothForms(t *testing.T) {
+	importTwoChats(t)
+	for _, args := range [][]string{
+		{"search", "--limit", "1", "synthetic"},
+		{"search", "--limit=1", "synthetic"},
+		{"--format=text", "search", "--limit=1", "synthetic"},
+	} {
+		if out, err := runCLI(t, args...); err != nil || strings.Count(out, "\n") != 1 {
+			t.Errorf("%q: %q, %v, want one hit", args, out, err)
+		}
+	}
+}
+
 func TestAMissingConfigFileIsNotTheDefaultOne(t *testing.T) {
 	dir := importTwoChats(t)
 	source, missing := filepath.Join(dir, "chats.json"), filepath.Join(dir, "missing.toml")
@@ -161,6 +174,9 @@ func TestAnEmptyListIsNotNullInJSON(t *testing.T) {
 		if got := strings.TrimSpace(string(list)); got != "[]" {
 			t.Errorf("%q: %s %s, want []", tc.args, tc.field, got)
 		}
+	}
+	if out, err := runCLI(t, "sql", "select title from conversations order by id"); err != nil || out != "title\nfirst\nsecond\n" {
+		t.Errorf("sql with rows: %q, %v", out, err)
 	}
 }
 

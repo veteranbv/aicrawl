@@ -7,7 +7,8 @@
 \* Models dedicated browser profile launch/reuse, early-exit vs timeout reaping,
 \* first-run login_required boundary, CDP target origin allowlist enforcement,
 \* page-context fetch origin checks, and WebSocket close on terminal exit. What a
-\* command prints, warnings included, is not modeled.
+\* command prints, warnings included, is not modeled. A run that is refused because of its options
+\* or a missing config file ends before the model starts.
 EXTENDS Naturals
 
 VARIABLES
