@@ -112,7 +112,7 @@ StopEarly == \* internal/sync/websync/progress.go:49
 
 \* A run that fails before it has fetched anything commits nothing. An answer that is not from the
 \* provider's API, such as a bot check page or a list in another shape, is a failure.
-ListSyncFails == \* internal/sync/claudeweb/live.go:238
+ListSyncFails == \* internal/sync/claudeweb/live.go:241
     /\ running
     /\ running' = FALSE
     /\ listed' = Nothing

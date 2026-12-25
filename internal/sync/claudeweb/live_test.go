@@ -199,6 +199,45 @@ func TestFetchLiveSkipsInaccessibleClaudeDetails(t *testing.T) {
 
 // The provider's API answers with JSON lists and conversations. Anything else must not count as an
 // account without news or a deleted conversation, because the cursor would move past it.
+func TestLiveSyncUsesTheOrganizationWithChats(t *testing.T) {
+	const warning = "this account has 2 Claude organizations with chats; aicrawl syncs only the first one"
+	for name, tc := range map[string]struct{ organizations, warning string }{
+		"after an API organization":    {`[{"uuid":"api","capabilities":["api"]},{"uuid":"org-1","capabilities":["claude_pro","chat"]}]`, ""},
+		"before an API organization":   {`{"organizations":[{"uuid":"org-1","capabilities":["chat"]},{"uuid":"api","capabilities":["api"]}]}`, ""},
+		"the first of two":             {`[{"uuid":"org-1","capabilities":["chat"]},{"uuid":"org-2","capabilities":["chat"]}]`, warning},
+		"no organization says chat":    {`[{"uuid":"org-1","capabilities":["other"]},{"uuid":"org-2","capabilities":[]}]`, ""},
+		"capabilities in another form": {`[{"uuid":"org-1","capabilities":{"chat":true}},{"uuid":"org-2"}]`, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			list := FetchResponse{Status: 200, Body: []byte(`[{"uuid":"c1"}]`)}
+			fetcher := fakeStatusFetcher{
+				"https://claude.ai/api/organizations":                                             {Status: 200, Body: []byte(tc.organizations)},
+				"https://claude.ai/api/organizations/org-1/chat_conversations?limit=100&offset=0": list,
+				"https://claude.ai/api/organizations/org-1/chat_conversations?limit=50&offset=0":  list,
+				"https://claude.ai/api/organizations/org-1/chat_conversations/c1":                 {Status: 200, Body: []byte(claudeDetail("c1", "one"))},
+			}
+			opts := LiveOptions{MaxConversations: 50, PageSize: 100}
+			result, err := FetchLiveWithCursor(context.Background(), fetcher, opts)
+			if err != nil || result.FetchedConversations != 1 {
+				t.Fatalf("fetched %d, err %v, want the conversation of org-1", result.FetchedConversations, err)
+			}
+			inspection, err := InspectLive(context.Background(), fetcher, opts)
+			if err != nil || inspection.CandidateConversations != 1 {
+				t.Fatalf("inspection = %+v, err %v, want the conversation of org-1", inspection, err)
+			}
+			for _, warnings := range [][]string{result.Warnings, inspection.Warnings} {
+				if got := strings.Join(warnings, "; "); got != tc.warning {
+					t.Fatalf("warnings = %q, want %q", got, tc.warning)
+				}
+			}
+			fetcher["https://claude.ai/api/organizations/org-1/chat_conversations?limit=100&offset=0"] = FetchResponse{Status: 200, Body: []byte(`[]`)}
+			if _, err := FetchLiveWithCursor(context.Background(), fetcher, opts); err == nil || !strings.HasSuffix(err.Error(), tc.warning) {
+				t.Fatalf("err = %v, want one that ends with %q", err, tc.warning)
+			}
+		})
+	}
+}
+
 func TestFetchLiveFailsOnAnswersThatAreNotFromTheAPI(t *testing.T) {
 	const listURL = "https://claude.ai/api/organizations/org-1/chat_conversations?limit=50&offset=0"
 	const detailURL = "https://claude.ai/api/organizations/org-1/chat_conversations/c1"
