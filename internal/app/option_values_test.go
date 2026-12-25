@@ -163,3 +163,12 @@ func TestAnEmptyListIsNotNullInJSON(t *testing.T) {
 		}
 	}
 }
+
+func TestReconcileReadsAPathInTheHomeFolder(t *testing.T) {
+	importTwoChats(t)
+	writeSource(t, filepath.Join(os.Getenv("HOME"), "chats.json"), twoChats)
+	out, err := runCLI(t, "reconcile", "~/chats.json", "--provider", "chatgpt")
+	if err != nil || !strings.Contains(out, "2/2 conversations archived") {
+		t.Fatalf("reconcile: %q, %v", out, err)
+	}
+}

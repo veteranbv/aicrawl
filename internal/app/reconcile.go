@@ -44,7 +44,7 @@ func (a *App) reconcile(ctx context.Context, globals globalOptions, args []strin
 		return err
 	}
 	defer ar.Close()
-	report, err := reconcileSource(ctx, ar, parsed.positionals[0], provider)
+	report, err := reconcileSource(ctx, ar, expandPath(parsed.positionals[0]), provider)
 	if err != nil {
 		return err
 	}
