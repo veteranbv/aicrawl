@@ -155,7 +155,7 @@ FetchListPage == \* internal/sync/chatgptweb/live.go:174
                               highWatermark, dbSyncEpoch, dbStatusEpoch, runsLeft>>
 
 \* Stop pagination because an item timestamp is <= cursorAfter (older or equal).
-StopAtCursorWatermark == \* internal/sync/claudeweb/live.go:206
+StopAtCursorWatermark == \* internal/sync/claudeweb/live.go:209
     /\ phase = "paginating"
     /\ cursorAfter > 0
     /\ fetched = 0

@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/url"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/openclaw/aicrawl/internal/sync/websync"
@@ -161,13 +164,13 @@ func FetchLiveWithCursor(ctx context.Context, fetcher Fetcher, opts LiveOptions)
 	}
 	maxConversations := bounded(opts.MaxConversations, defaultMaxConversations, 1, 1000)
 	pageSize := bounded(opts.PageSize, defaultPageSize, 1, 100)
-	orgID, err := fetchOrganizationID(ctx, fetcher)
+	orgID, warnings, err := fetchOrganizationID(ctx, fetcher)
 	if err != nil {
 		return LiveResult{}, err
 	}
 	var conversations []json.RawMessage
 	seen := map[string]bool{}
-	result := LiveResult{}
+	result := LiveResult{Warnings: warnings}
 	progress := opts.progress()
 	var fetched, left []websync.Item
 	var last websync.Item
@@ -256,7 +259,7 @@ func FetchLiveWithCursor(ctx context.Context, fetcher Fetcher, opts LiveOptions)
 			result.NoChanges = true
 			return result, nil
 		}
-		return LiveResult{}, fmt.Errorf("Claude live sync found no importable conversations")
+		return LiveResult{}, errors.New(strings.Join(append([]string{"Claude live sync found no importable conversations"}, result.Warnings...), "; "))
 	}
 	result.Payload = marshalRawArray(conversations)
 	result.FetchedConversations = len(conversations)
@@ -298,22 +301,22 @@ func fetchDetail(ctx context.Context, fetcher Fetcher, orgID, id string) (json.R
 	return raw, resp.Status, nil
 }
 
-func fetchOrganizationID(ctx context.Context, fetcher Fetcher) (string, error) {
+func fetchOrganizationID(ctx context.Context, fetcher Fetcher) (string, []string, error) {
 	resp, err := fetcher.Fetch(ctx, claudeOrigin+"/api/organizations")
 	if err != nil {
-		return "", fmt.Errorf("fetch Claude organizations: %w", err)
+		return "", nil, fmt.Errorf("fetch Claude organizations: %w", err)
 	}
 	if !okStatus(resp.Status) {
-		return "", fmt.Errorf("fetch Claude organizations returned HTTP status %d", resp.Status)
+		return "", nil, fmt.Errorf("fetch Claude organizations returned HTTP status %d", resp.Status)
 	}
-	ids, err := extractConversationIDs(resp.Body, "organizations")
+	id, warnings, err := chatOrganization(resp.Body)
 	if err != nil {
-		return "", fmt.Errorf("parse Claude organizations: %w", err)
+		return "", nil, fmt.Errorf("parse Claude organizations: %w", err)
 	}
-	if len(ids) == 0 {
-		return "", fmt.Errorf("Claude organizations response did not include an organization id")
+	if id == "" {
+		return "", nil, fmt.Errorf("Claude organizations response did not include an organization id")
 	}
-	return ids[0], nil
+	return id, warnings, nil
 }
 
 func inspectOrganizationID(ctx context.Context, fetcher Fetcher) (string, []string, error) {
@@ -324,14 +327,39 @@ func inspectOrganizationID(ctx context.Context, fetcher Fetcher) (string, []stri
 	if !okStatus(resp.Status) {
 		return "", []string{fmt.Sprintf("Claude organizations returned HTTP status %d; login may be required", resp.Status)}, nil
 	}
-	ids, err := extractConversationIDs(resp.Body, "organizations")
+	id, warnings, err := chatOrganization(resp.Body)
 	if err != nil {
 		return "", []string{"Claude organizations response could not be parsed for an organization id: " + err.Error()}, nil
 	}
-	if len(ids) == 0 {
+	if id == "" {
 		return "", []string{"Claude organizations response did not include an organization id"}, nil
 	}
-	return ids[0], nil, nil
+	return id, warnings, nil
+}
+
+// chatOrganization returns the ID of the first organization with the capability "chat". An account
+// can also have organizations for the API, which have no chats. If no organization names the
+// capability, it returns the first one.
+func chatOrganization(data []byte) (string, []string, error) {
+	var payload any
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return "", nil, err
+	}
+	organizations := extractArray(payload, "organizations")
+	ids := objectIDs(organizations)
+	if err := websync.CheckList(organizations, len(ids)); err != nil || len(ids) == 0 {
+		return "", nil, err
+	}
+	withChats := objectIDs(slices.DeleteFunc(organizations, func(raw json.RawMessage) bool {
+		var organization struct {
+			Capabilities []string `json:"capabilities"`
+		}
+		return json.Unmarshal(raw, &organization) != nil || !slices.Contains(organization.Capabilities, "chat")
+	}))
+	if len(withChats) > 1 {
+		return withChats[0], []string{fmt.Sprintf("this account has %d Claude organizations with chats; aicrawl syncs only the first one", len(withChats))}, nil
+	}
+	return append(withChats, ids...)[0], nil, nil
 }
 
 func extractConversationIDs(data []byte, arrayKeys ...string) ([]string, error) {
@@ -340,6 +368,11 @@ func extractConversationIDs(data []byte, arrayKeys ...string) ([]string, error) 
 		return nil, err
 	}
 	rawItems := extractArray(payload, arrayKeys...)
+	ids := objectIDs(rawItems)
+	return ids, websync.CheckList(rawItems, len(ids))
+}
+
+func objectIDs(rawItems []json.RawMessage) []string {
 	ids := make([]string, 0, len(rawItems))
 	for _, raw := range rawItems {
 		var object map[string]json.RawMessage
@@ -353,7 +386,7 @@ func extractConversationIDs(data []byte, arrayKeys ...string) ([]string, error) 
 			}
 		}
 	}
-	return ids, websync.CheckList(rawItems, len(ids))
+	return ids
 }
 
 func extractConversationItems(data []byte, timestampKeys []string, arrayKeys ...string) ([]websync.Item, error) {

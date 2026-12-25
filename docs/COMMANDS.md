@@ -150,6 +150,8 @@ With `--chatgpt-app-cache <dir>`, ChatGPT live sync discovers conversation IDs f
 
 Individual conversation detail responses that return 403, 404, or 410 are skipped so one deleted, archived, or inaccessible provider conversation does not block the rest of the batch. These observations are recorded in `conversation_sync_status` with `status = inaccessible` and the HTTP status; existing archived rows are not deleted. Successful imports record the conversation status as `seen`. An HTML answer with one of these statuses comes from a bot check or another page in front of the provider. It stops the sync with an error.
 
+A Claude account can have more than one organization with chats. The sync archives only the first one and shows a warning.
+
 When a request fails after the sync has fetched conversations, for example with HTTP 429, the sync archives those first. Then it exits with an error that says how many it archived. The next run continues with the conversation that failed.
 
 With `--profile` and no `--cdp-url`, non-dry-run mode launches Chrome/Chromium/Microsoft Edge with a dedicated `--user-data-dir`, local remote debugging bound to `127.0.0.1`, and the provider home page. Chrome's ephemeral `--remote-debugging-port=0` behavior is the default; pass `--remote-debugging-port <port>` only when you need a stable local port. If the profile is new, the command reports `login_required`, leaves the archive untouched, and tells you to log in normally before rerunning sync. Pass `--browser <path>` or set `AICRAWL_BROWSER` when the browser executable is not in a common location.

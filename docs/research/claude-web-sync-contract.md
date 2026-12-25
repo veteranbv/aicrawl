@@ -22,6 +22,8 @@ Accepted organization shapes:
 
 Organization IDs are read from `uuid`, `id`, or `conversation_id`.
 
+An account can have several organizations, for example one for the API that has no chats. Sync uses the first organization whose `capabilities` array contains `chat`, or the first organization if none does. If several contain `chat`, the result has a warning, because the chats of the others are not synced.
+
 List endpoint:
 
 ```text
