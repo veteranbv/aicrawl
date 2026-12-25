@@ -55,6 +55,7 @@ Keep provider formats and the archive schema in this repo. Export and transcript
 | Web sync waits until the provider page has loaded, and stops with an error when the browser or the page does not answer | `TestSessionFetchWaitsUntilThePageHasLoaded`, `TestSessionFetchGivesUp`, `TestOpenGivesUpOnABrowserThatDoesNotAnswer` |
 | Live web sync attaches only to a page of the provider | `TestResolveWebSocketURLSkipsPagesOfOtherSites` |
 | A scheduled agent fills the archive of the shell that scheduled it, and has no relative paths | `TestScheduledImportFillsTheArchiveOfTheShellThatScheduledIt`, `TestScheduledAgentHasNoRelativePaths` |
+| The browser that a scheduled sync starts stays open when the sync ends | `TestAScheduledProfileSyncKeepsItsBrowserOpen` |
 | Scheduling never replaces an agent for another source without `--force` | `TestScheduleKeepsAnAgentThatReadsAnotherSource`, `TestScheduleLocalDefaultsKeepsAnAgentThatReadsAnotherSource` |
 | The error log of an agent is private and has no message text, source file names, tokens or passwords | `TestScheduledAgentHasAPrivateErrorLog`, `TestErrorsOfScheduledCommandsAreSafeToLog` |
 | Live sync never writes fetched chats to a file outside the archive, and deletes the files that earlier versions left | `TestSyncWebKeepsFetchedChatsOnlyInTheArchive` |
