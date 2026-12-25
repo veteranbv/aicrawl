@@ -105,7 +105,8 @@ StopAtLimit == \* internal/sync/websync/progress.go:49
                          \union (IF resume' = resume THEN resumeIds ELSE {})
     /\ UNCHANGED cursor
 
-\* A failed run commits nothing.
+\* A failed run commits nothing. An answer that is not from the provider's API, such as a bot
+\* check page or a list in another shape, fails the run.
 ListSyncFails == \* internal/sync/claudeweb/live.go:219
     /\ running
     /\ running' = FALSE

@@ -197,6 +197,33 @@ func TestFetchLiveSkipsInaccessibleClaudeDetails(t *testing.T) {
 	}
 }
 
+// The provider's API answers with JSON lists and conversations. Anything else must not count as an
+// account without news or a deleted conversation, because the cursor would move past it.
+func TestFetchLiveFailsOnAnswersThatAreNotFromTheAPI(t *testing.T) {
+	const listURL = "https://claude.ai/api/organizations/org-1/chat_conversations?limit=50&offset=0"
+	const detailURL = "https://claude.ai/api/organizations/org-1/chat_conversations/c1"
+	organizations := FetchResponse{Status: 200, Body: []byte(`[{"uuid":"org-1"}]`)}
+	list := FetchResponse{Status: 200, Body: []byte(`{"chat_conversations":[{"uuid":"c1","updated_at":"2025-10-09T08:54:20Z"}]}`)}
+	blocked := FetchResponse{Status: 403, Body: []byte("\n<!DOCTYPE html><title>Just a moment...</title>")}
+	for name, answers := range map[string]fakeStatusFetcher{
+		"a list under another name":     {listURL: {Status: 200, Body: []byte(`{"threads":[{"id":"c1"}]}`)}},
+		"a list without IDs":            {listURL: {Status: 200, Body: []byte(`{"chat_conversations":[{"key":"c1"}]}`)}},
+		"a web page for a conversation": {listURL: list, detailURL: blocked},
+	} {
+		t.Run(name, func(t *testing.T) {
+			answers["https://claude.ai/api/organizations"] = organizations
+			result, err := FetchLiveWithCursor(context.Background(), answers, LiveOptions{CursorAfter: "2025-10-09T08:00:00.000000000Z"})
+			if err == nil {
+				t.Fatalf("result = %+v, want an error", result)
+			}
+		})
+	}
+	inspection, err := InspectLive(context.Background(), fakeStatusFetcher{"https://claude.ai/api/organizations": organizations, listURL: {Status: 200, Body: []byte(`{"threads":[{"id":"c1"}]}`)}}, LiveOptions{})
+	if err != nil || len(inspection.Warnings) != 1 {
+		t.Fatalf("inspection = %+v, err %v, want a warning about the list", inspection, err)
+	}
+}
+
 func TestFetchLiveRepeatedPageLeavesTheCursor(t *testing.T) {
 	// Changes during the run pushed the listed conversations onto the next page.
 	result, err := FetchLiveWithCursor(context.Background(), fakeStatusFetcher{

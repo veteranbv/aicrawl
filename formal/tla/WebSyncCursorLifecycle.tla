@@ -25,7 +25,7 @@ VARIABLES
     offset,              \* 0..FeedLen (current pagination offset)
     nextExpectedOffset,  \* 0..FeedLen (ghost tracker for contiguous pagination)
     fetched,             \* 0..MaxConversations (accessible details fetched in current run)
-    skippedInacc,        \* 0..FeedLen (403/404/410 details skipped in current run)
+    skippedInacc,        \* 0..FeedLen (details that the provider's API refused with 403/404/410 in current run)
     capped,              \* TRUE when the current run left an item past MaxConversations
     maxObservedAt,       \* 0..2 (candidate provider_updated_at cursor in current run)
     maxProcessedTs,      \* 0..2 (max timestamp among actually processed items in current run)
