@@ -45,6 +45,10 @@ func takeBack(ctx context.Context, tx *sql.Tx, importID, now string, conversatio
 	if err := rows.Err(); err != nil || len(misfiled) == 0 {
 		return err
 	}
+	indexed, err := searchTextHash(ctx, tx, from.ConversationID)
+	if err != nil {
+		return err
+	}
 	for _, m := range misfiled {
 		if _, err := tx.ExecContext(ctx, `delete from message_versions where message_id = ? and raw_payload = ?`, m.id, m.raw); err != nil {
 			return fmt.Errorf("remove misfiled version of message %s: %w", m.id, err)
@@ -73,7 +77,7 @@ func takeBack(ctx context.Context, tx *sql.Tx, importID, now string, conversatio
 	if err := refreshConversationMessageCount(ctx, tx, from.ConversationID); err != nil {
 		return err
 	}
-	if err := rebuildConversationFTS(ctx, tx, from.ConversationID); err != nil {
+	if err := updateSearchIndex(ctx, tx, from.ConversationID, indexed); err != nil {
 		return err
 	}
 	for _, stmt := range []string{

@@ -487,6 +487,10 @@ func upsertConversation(ctx context.Context, tx *sql.Tx, sourceKind, importID, n
 	if err != nil {
 		return err
 	}
+	indexed, err := searchTextHash(ctx, tx, conversation.ID)
+	if err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `insert into conversations (
 		id, provider, account_id, raw_id, title, created_at, updated_at, current_node_id,
 		raw_payload, first_import_id, last_import_id, last_seen_at, message_count
@@ -535,10 +539,7 @@ func upsertConversation(ctx context.Context, tx *sql.Tx, sourceKind, importID, n
 			return err
 		}
 	}
-	if err := rebuildConversationFTS(ctx, tx, conversation.ID); err != nil {
-		return err
-	}
-	return nil
+	return updateSearchIndex(ctx, tx, conversation.ID, indexed)
 }
 
 // hasUnknownPath reports whether a copy says for none of its messages that it is on the current path or off it.
@@ -656,21 +657,53 @@ func upsertMessage(ctx context.Context, tx *sql.Tx, importID, now, conversationI
 	return nil
 }
 
-func rebuildConversationFTS(ctx context.Context, tx *sql.Tx, conversationID string) error {
-	if _, err := tx.ExecContext(ctx, `delete from messages_fts where conversation_id = ?`, conversationID); err != nil {
-		return fmt.Errorf("clear FTS for conversation %s: %w", conversationID, err)
-	}
-	if _, err := tx.ExecContext(ctx, `insert into messages_fts(message_id, conversation_id, provider, role, body)
-		select id, conversation_id, provider, role, text
+// searchRows selects the rows that the search index has for one conversation. It finds attachments
+// through their messages, because they have no index by conversation.
+const searchRows = `select id, conversation_id, provider, role, text
 		from messages
-		where conversation_id = ? and text <> ''`, conversationID); err != nil {
-		return fmt.Errorf("index message text for conversation %s: %w", conversationID, err)
+		where conversation_id = ? and text <> ''
+	union all
+	select a.message_id, a.conversation_id, a.provider, 'attachment', a.text
+		from messages m join attachments a on a.message_id = m.id
+		where m.conversation_id = ? and a.text <> ''`
+
+// searchTextHash identifies the text of a conversation that search can find. It is empty if there is none.
+func searchTextHash(ctx context.Context, tx *sql.Tx, conversationID string) (string, error) {
+	rows, err := tx.QueryContext(ctx, searchRows, conversationID, conversationID)
+	if err != nil {
+		return "", fmt.Errorf("read the search text of conversation %s: %w", conversationID, err)
 	}
-	if _, err := tx.ExecContext(ctx, `insert into messages_fts(message_id, conversation_id, provider, role, body)
-		select message_id, conversation_id, provider, 'attachment', text
-		from attachments
-		where conversation_id = ? and message_id is not null and text <> ''`, conversationID); err != nil {
-		return fmt.Errorf("index attachment text for conversation %s: %w", conversationID, err)
+	defer rows.Close()
+	hasher, found := sha256.New(), false
+	for rows.Next() {
+		var messageID, conversation, provider, role, text string
+		if err := rows.Scan(&messageID, &conversation, &provider, &role, &text); err != nil {
+			return "", fmt.Errorf("read the search text of conversation %s: %w", conversationID, err)
+		}
+		fmt.Fprintf(hasher, "%d %d %d\n%s%s%s", len(messageID), len(role), len(text), messageID, role, text)
+		found = true
+	}
+	if err := rows.Err(); err != nil || !found {
+		return "", err
+	}
+	return hex.EncodeToString(hasher.Sum(nil)), nil
+}
+
+// updateSearchIndex indexes the text of a conversation if it is not the text that had the hash before.
+// The index cannot look up a conversation, so taking one out reads all of it. An import that did that
+// for each of its conversations would take a time that grows with the square of the archive.
+func updateSearchIndex(ctx context.Context, tx *sql.Tx, conversationID, before string) error {
+	after, err := searchTextHash(ctx, tx, conversationID)
+	if err != nil || after == before {
+		return err
+	}
+	if before != "" {
+		if _, err := tx.ExecContext(ctx, `delete from messages_fts where conversation_id = ?`, conversationID); err != nil {
+			return fmt.Errorf("clear FTS for conversation %s: %w", conversationID, err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `insert into messages_fts(message_id, conversation_id, provider, role, body) `+searchRows, conversationID, conversationID); err != nil {
+		return fmt.Errorf("index the text of conversation %s: %w", conversationID, err)
 	}
 	return nil
 }

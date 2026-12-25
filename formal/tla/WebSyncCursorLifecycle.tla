@@ -10,7 +10,8 @@
 \* until they are committed.
 \* WebSyncBackfillLifecycle follows the individual conversations.
 \* How a source is hashed, and so when an import is skipped, is not modeled.
-\* Neither is which copy of a conversation the archive keeps, nor what a command prints,
+\* Neither is which copy of a conversation the archive keeps, how its text gets into the search
+\* index in the same transaction, nor what a command prints,
 \* such as the warning of a run that stops at its limit.
 EXTENDS Naturals
 
