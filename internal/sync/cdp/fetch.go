@@ -82,6 +82,7 @@ type remoteObject struct {
 
 type fetchValue struct {
 	Elsewhere bool   `json:"elsewhere"` // the page is not at the site of the request, so nothing was fetched
+	NoToken   bool   `json:"noToken"`   // the browser session has no access token, so nothing was fetched
 	Status    int    `json:"status"`
 	URL       string `json:"url"`
 	Text      string `json:"text"`
@@ -150,19 +151,16 @@ func (s *Session) FetchWithOptions(ctx context.Context, requestURL string, opts 
   }
   const headers = {"accept": "application/json"};
   if (%s) {
-    try {
-      const authResponse = await fetch("/api/auth/session", {
-        credentials: "include",
-        headers: {"accept": "application/json"}
-      });
-      if (authResponse.ok) {
-        const auth = await authResponse.json();
-        const token = auth && (auth.accessToken || auth.sessionToken);
-        if (token) {
-          headers.Authorization = "Bearer " + token;
-        }
-      }
-    } catch (_) {}
+    const authResponse = await fetch("/api/auth/session", {
+      credentials: "include",
+      headers: {"accept": "application/json"}
+    });
+    const auth = authResponse.ok ? await authResponse.json() : null;
+    const token = auth && (auth.accessToken || auth.sessionToken);
+    if (!token) {
+      return {noToken: true, status: authResponse.status};
+    }
+    headers.Authorization = "Bearer " + token;
   }
   const response = await fetch(%s, {
     credentials: "include",
@@ -175,6 +173,13 @@ func (s *Session) FetchWithOptions(ctx context.Context, requestURL string, opts 
 		value, err := s.evaluate(ctx, expression)
 		if err != nil {
 			return Response{}, err
+		}
+		if value.NoToken {
+			// Without a token the provider answers with an empty list or 404, as if nothing was there.
+			if value.Status < 200 || value.Status > 299 {
+				return Response{}, fmt.Errorf("the request for the access token returned HTTP status %d", value.Status)
+			}
+			return Response{}, fmt.Errorf("the browser session has no access token; log in to the provider page and run sync again")
 		}
 		if !value.Elsewhere {
 			return Response{Status: value.Status, URL: value.URL, Body: []byte(value.Text)}, nil
