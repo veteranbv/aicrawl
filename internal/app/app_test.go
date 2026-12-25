@@ -1837,6 +1837,27 @@ func TestSyncWebWithoutAccessTokenFailsAndMissesNothing(t *testing.T) {
 	}
 }
 
+func TestSyncWebKeepsWhatItFetchedBeforeAnError(t *testing.T) {
+	for _, provider := range []string{"chatgpt", "claude"} {
+		t.Run(provider, func(t *testing.T) {
+			feed := &fakeFeed{provider: provider, ids: []string{"c1", "c2", "c3", "c4"}, limited: "c2"}
+			sync, archived := feed.start(t)
+			err := New().Run(context.Background(), []string{"sync", "web", "--provider", provider, "--cdp-url", feed.url})
+			if err == nil || !strings.Contains(err.Error(), "archived 2 conversations") || !strings.Contains(err.Error(), "HTTP status 429") {
+				t.Fatalf("err = %v, want what was archived and why the sync stopped", err)
+			}
+			if got := archived(); got != "c3 c4" {
+				t.Fatalf("archived = %q, want what came before the error", got)
+			}
+			feed.limited = ""
+			sync()
+			if got, fetched := archived(), strings.Join(feed.details, " "); got != "c1 c2 c3 c4" || fetched != "c4 c3 c2 c2 c1" {
+				t.Fatalf("archived = %q, fetched %q, want the next run to go on where this one stopped", got, fetched)
+			}
+		})
+	}
+}
+
 func TestSyncWebTextOutputHasTheWarnings(t *testing.T) {
 	for _, provider := range []string{"chatgpt", "claude"} {
 		t.Run(provider, func(t *testing.T) {
@@ -2304,6 +2325,7 @@ type fakeFeed struct {
 	sameTime int    // the first ids that share one update time
 	untimed  bool   // leave update times out
 	noToken  string // the last part of the URL for which the page gets no access token
+	limited  string // the conversation that gets HTTP status 429
 	details  []string
 	url      string // set by start
 }
@@ -2395,6 +2417,9 @@ func (f *fakeFeed) start(t *testing.T) (sync func(args ...string) archive.Import
 				return
 			}
 			value := map[string]any{"status": 200, "url": pageURL, "text": f.respond(cmd.Params.Expression)}
+			if f.limited != "" && strings.Contains(cmd.Params.Expression, "/"+f.limited+"\"") {
+				value["status"] = 429
+			}
 			if f.noToken != "" && strings.Contains(cmd.Params.Expression, "/"+f.noToken) {
 				value = map[string]any{"noToken": true, "status": 200}
 			}

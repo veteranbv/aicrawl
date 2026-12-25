@@ -185,7 +185,7 @@ CDPOpenTargetForeignRejected == \* internal/sync/cdp/fetch.go:293
                    firstRun, reusedExisting, requestOrigin, fetchedCount, archiveWritten>>
 
 \* FetchWithOptions allows a same-origin request without userinfo. syncWebLive writes the archive from
-\* the responses in memory and closes CDP.
+\* the responses in memory, also from those that came before a request that failed, and closes CDP.
 CDPFetchAllowedAndClose == \* internal/sync/cdp/fetch.go:135
     /\ syncPhase = "cdp_open"
     /\ cdpConn = "open"

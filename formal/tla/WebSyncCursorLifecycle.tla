@@ -26,7 +26,7 @@ VARIABLES
     nextExpectedOffset,  \* 0..FeedLen (ghost tracker for contiguous pagination)
     fetched,             \* 0..MaxConversations (accessible details fetched in current run)
     skippedInacc,        \* 0..FeedLen (details that the provider's API refused with 403/404/410 in current run)
-    capped,              \* TRUE when the current run left an item past MaxConversations
+    capped,              \* TRUE when the current run left an item, past MaxConversations or past an error
     maxObservedAt,       \* 0..2 (candidate provider_updated_at cursor in current run)
     maxProcessedTs,      \* 0..2 (max timestamp among actually processed items in current run)
     cursorAfter,         \* 0..2 (watermark loaded from sync_state at start of run)
@@ -98,7 +98,7 @@ StartPaginatedSync == \* internal/app/app.go:955
     /\ UNCHANGED <<dbCursorKind, dbCursorAt, highWatermark, dbSyncEpoch, dbStatusEpoch>>
 
 \* Load existing provider_updated_at cursor and begin seeded app-cache detail sync.
-StartSeededSync == \* internal/sync/chatgptweb/live.go:159
+StartSeededSync == \* internal/sync/chatgptweb/live.go:162
     /\ phase = "idle"
     /\ runsLeft > 0
     /\ LET loaded == IF dbCursorKind = "provider_updated_at" THEN dbCursorAt ELSE 0
@@ -130,10 +130,10 @@ StartCapturedSourceImport == \* internal/app/app.go:929
     /\ runsLeft' = runsLeft - 1
     /\ UNCHANGED <<dbCursorKind, dbCursorAt, highWatermark, dbSyncEpoch, dbStatusEpoch>>
 
-\* Process one whole list page. Details are fetched until MaxConversations; an
-\* accessible item past that is left for the next run and never read for its
-\* timestamp, so an unfetched item cannot move the cursor.
-FetchListPage == \* internal/sync/chatgptweb/live.go:170
+\* Process one whole list page. Details are fetched until MaxConversations, or until an
+\* error after at least one of them; an item past that is left for the next run and never
+\* read for its timestamp, so an unfetched item cannot move the cursor.
+FetchListPage == \* internal/sync/chatgptweb/live.go:174
     /\ phase = "paginating"
     /\ ~capped
     /\ offset < FeedLen
@@ -142,7 +142,7 @@ FetchListPage == \* internal/sync/chatgptweb/live.go:170
           \E inaccCount \in 0..(pageAvail - okCount) :
           \E ts \in 0..2 :
             LET left == pageAvail - okCount - inaccCount
-            IN /\ left > 0 => fetched + okCount = MaxConversations
+            IN /\ left > 0 => fetched + okCount > 0
                /\ skippedInacc + inaccCount <= FeedLen
                /\ fetched' = fetched + okCount
                /\ skippedInacc' = skippedInacc + inaccCount
@@ -155,7 +155,7 @@ FetchListPage == \* internal/sync/chatgptweb/live.go:170
                               highWatermark, dbSyncEpoch, dbStatusEpoch, runsLeft>>
 
 \* Stop pagination because an item timestamp is <= cursorAfter (older or equal).
-StopAtCursorWatermark == \* internal/sync/claudeweb/live.go:207
+StopAtCursorWatermark == \* internal/sync/claudeweb/live.go:206
     /\ phase = "paginating"
     /\ cursorAfter > 0
     /\ fetched = 0
@@ -169,7 +169,7 @@ StopAtCursorWatermark == \* internal/sync/claudeweb/live.go:207
 
 \* Complete seeded detail fetch (or all inaccessible). The IDs come from the app
 \* cache, not from the list, so their timestamps never reach the cursor.
-FinishSeededFetch == \* internal/sync/chatgptweb/live.go:267
+FinishSeededFetch == \* internal/sync/chatgptweb/live.go:265
     /\ phase = "seeded_fetch"
     /\ \E okCount \in 0..1 :
         /\ fetched' = okCount
@@ -180,7 +180,7 @@ FinishSeededFetch == \* internal/sync/chatgptweb/live.go:267
 
 \* A paginated sync fetched >= 1 conversation and stopped at its limit, at the end
 \* of the list, or at the cursor.
-FinishPaginatedFetch == \* internal/app/app.go:1025
+FinishPaginatedFetch == \* internal/app/app.go:1028
     /\ phase = "paginating"
     /\ fetched > 0
     /\ (capped \/ offset = FeedLen \/ cursorAfter > 0)
@@ -190,7 +190,7 @@ FinishPaginatedFetch == \* internal/app/app.go:1025
                    highWatermark, dbSyncEpoch, dbStatusEpoch, runsLeft>>
 
 \* All paginated items were inaccessible (403/404/410) or filtered -> enter no_changes.
-EnterNoChanges == \* internal/sync/chatgptweb/live.go:255
+EnterNoChanges == \* internal/sync/chatgptweb/live.go:253
     /\ phase = "paginating"
     /\ fetched = 0
     /\ (cursorAfter > 0 \/ skippedInacc > 0)
@@ -202,7 +202,7 @@ EnterNoChanges == \* internal/sync/chatgptweb/live.go:255
 
 \* Atomic single-transaction commit of conversations, monotonic provider_updated_at
 \* cursor, and inaccessible statuses.
-\* A run that stopped at its limit stores where to resume and keeps the cursor.
+\* A run that stopped at its limit or at an error stores where to resume and keeps the cursor.
 CommitLiveSyncAtomic == \* internal/archive/write.go:130
     /\ phase = "fetched_batch"
     /\ LET nextKind ==

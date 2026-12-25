@@ -17,7 +17,7 @@ TLA+ specifications under `formal/tla/`, or any edit to the specs themselves.
 The models guard stateful multi-step boundaries where unit tests rarely explore
 every interleaving: paginated offset advancement across inaccessible details,
 monotonic `provider_updated_at` cursor carryover across normal, seeded, and
-captured-source runs, runs that stop at `--max-conversations` and continue
+captured-source runs, runs that stop at `--max-conversations` or an error and continue
 later, single-transaction SQLite commit atomicity, temp-file
 cleanup on rollback, child browser process reaping vs. kill races, first-run
 login boundaries, and CDP origin allowlist enforcement.
@@ -50,7 +50,7 @@ requests).
 | Spec | Covered Files | Invariants | Explicit Bounds |
 | :--- | :--- | :--- | :--- |
 | `WebSyncCursorLifecycle.tla` / `.cfg` | `internal/app/app.go`, `internal/archive/write.go`, `internal/sync/chatgptweb/live.go`, `internal/sync/claudeweb/live.go` | `TypeOK`, `NoSkippedPageItem`, `CursorMonotonic`, `NoCursorPastUnfetched`, `CappedRunKeepsCursor`, `AtomicSyncConsistency` | `PageSize = 2`, `MaxConversations = 3`, `FeedLen = 4`, `MaxRuns = 2`, timestamps in `0..2` |
-| `WebSyncBackfillLifecycle.tla` / `.cfg` | `internal/sync/websync/progress.go`, `internal/sync/chatgptweb/live.go`, `internal/sync/claudeweb/live.go` | `TypeOK`, `NothingCoveredIsUnfetched`, `FinishedRunCoversTheList`, `EverythingIsFetchedInTheEnd` | 3 conversations, `Limit = 1`, `MaxTime = 2` |
+| `WebSyncBackfillLifecycle.tla` / `.cfg` | `internal/sync/websync/progress.go`, `internal/sync/chatgptweb/live.go`, `internal/sync/claudeweb/live.go` | `TypeOK`, `NothingCoveredIsUnfetched`, `FinishedRunCoversTheList`, `EverythingIsFetchedInTheEnd` | 3 conversations, `Limit = 2`, `MaxTime = 2` |
 
 ### Browser Profile Launch and CDP Session Lifecycle
 

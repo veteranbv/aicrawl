@@ -972,6 +972,7 @@ func syncWebLive(ctx context.Context, ar *archive.Archive, rt runtime, provider 
 	var cursor archive.SyncCursor
 	var noChanges bool
 	var syncStatuses []archive.ConversationSyncStatus
+	var stopped error
 	switch provider {
 	case chatgptweb.Provider:
 		result, fetchErr := chatgptweb.FetchLiveWithCursor(ctx, chatGPTCDPFetcher{session: cdpSession}, chatgptweb.LiveOptions{
@@ -986,6 +987,7 @@ func syncWebLive(ctx context.Context, ar *archive.Archive, rt runtime, provider 
 		payload = result.Payload
 		warnings = append(warnings, result.Warnings...)
 		noChanges = result.NoChanges
+		stopped = result.Stopped
 		cursor = archive.SyncCursor(result.Cursor)
 		for _, skipped := range result.SkippedDetails {
 			syncStatuses = append(syncStatuses, webConversationStatus(spec.SourceKind, provider, skipped.ID, "inaccessible", skipped.Status))
@@ -1002,6 +1004,7 @@ func syncWebLive(ctx context.Context, ar *archive.Archive, rt runtime, provider 
 		payload = result.Payload
 		warnings = append(warnings, result.Warnings...)
 		noChanges = result.NoChanges
+		stopped = result.Stopped
 		cursor = archive.SyncCursor(result.Cursor)
 		for _, skipped := range result.SkippedDetails {
 			syncStatuses = append(syncStatuses, webConversationStatus(spec.SourceKind, provider, skipped.ID, "inaccessible", skipped.Status))
@@ -1025,6 +1028,9 @@ func syncWebLive(ctx context.Context, ar *archive.Archive, rt runtime, provider 
 	stats, err := ar.ImportPayloadWithSync(ctx, payload, provider, spec.SourceKind, cursor, syncStatuses, stream)
 	if err != nil {
 		return archive.ImportStats{}, err
+	}
+	if stopped != nil {
+		return stats, fmt.Errorf("sync archived %d conversations and then stopped; run it again to continue: %w", stats.Conversations, stopped)
 	}
 	stats.Warnings = append(stats.Warnings, warnings...)
 	return stats, nil
