@@ -56,3 +56,52 @@ func TestAnOptionWithoutAValueIsAnError(t *testing.T) {
 		t.Fatalf("an export without a value wrote files: %v", err)
 	}
 }
+
+func TestAMissingConfigFileIsNotTheDefaultOne(t *testing.T) {
+	dir := importTwoChats(t)
+	source, missing := filepath.Join(dir, "chats.json"), filepath.Join(dir, "missing.toml")
+	out, other := filepath.Join(dir, "exported"), filepath.Join(dir, "other.json")
+	writeSource(t, other, strings.ReplaceAll(twoChats, `"id":"one"`, `"id":"three"`))
+	commands := [][]string{
+		{"import", other, "--provider", "chatgpt"},
+		{"reconcile", source, "--provider", "chatgpt"},
+		{"sync", "web", "--provider", "chatgpt", "--source", other},
+		{"sync", "web", "--provider", "chatgpt", "--dry-run"},
+		{"schedule", "launchd", "--provider", "codex", "--import-path", dir, "--out", filepath.Join(dir, "agent.plist")},
+		{"conversations"},
+		{"messages", "--conversation", "chatgpt:one"},
+		{"search", "synthetic"},
+		{"sql", "select 1"},
+		{"export", "markdown", "--out", out},
+		{"crawlbar", "manifest", "--out", filepath.Join(dir, "manifest.json")},
+	}
+	refused := func(args ...string) {
+		t.Helper()
+		if output, err := runCLI(t, args...); err == nil || !strings.Contains(err.Error(), missing) || !strings.Contains(err.Error(), "aicrawl init") || output != "" {
+			t.Errorf("%q: output %q, error %v, want one that names the config file", args, output, err)
+		}
+	}
+	for _, args := range commands {
+		refused(append([]string{"--config", missing}, args...)...)
+	}
+	t.Setenv(configEnv, missing)
+	for _, args := range commands {
+		refused(args...)
+	}
+	for _, args := range [][]string{{"status"}, {"doctor"}, {"metadata"}, {"import", source, "--provider", "chatgpt", "--dry-run"}} {
+		if _, err := runCLI(t, args...); err != nil {
+			t.Errorf("%q works before init: %v", args, err)
+		}
+	}
+	for _, path := range []string{missing, out, filepath.Join(dir, "agent.plist"), filepath.Join(dir, "manifest.json")} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("a refused command wrote %s: %v", filepath.Base(path), err)
+		}
+	}
+	if _, err := runCLI(t, "init"); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	if got := archivedConversations(t); got != 2 {
+		t.Fatalf("the default archive has %d conversations, want 2", got)
+	}
+}

@@ -105,7 +105,7 @@ func resolveLaunchdCommand(globals globalOptions, parsed parsedOptions) (launchd
 	if err != nil {
 		return launchdCommand{}, withExitCode(2, fmt.Errorf("--aicrawl-bin: %w", err))
 	}
-	rt, err := resolveRuntime(globals.configPath, true)
+	rt, err := archiveRuntime(globals.configPath, true)
 	if err != nil {
 		return launchdCommand{}, err
 	}

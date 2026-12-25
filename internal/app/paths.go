@@ -81,6 +81,21 @@ func resolveRuntime(configFlag string, create bool) (runtime, error) {
 	return rt, nil
 }
 
+// archiveRuntime is resolveRuntime for the commands that need the archive. A config file that is named
+// must exist. Without it, the command would use the default archive, which is not the one that was meant.
+func archiveRuntime(configFlag string, create bool) (runtime, error) {
+	if strings.TrimSpace(configFlag) != "" || strings.TrimSpace(os.Getenv(configEnv)) != "" {
+		configPath, err := crawlkitApp().ResolveConfigPath(configFlag)
+		if err != nil {
+			return runtime{}, err
+		}
+		if _, err := os.Stat(configPath); errors.Is(err, os.ErrNotExist) {
+			return runtime{}, fmt.Errorf("config file %s does not exist, run `aicrawl init` with it first", configPath)
+		}
+	}
+	return resolveRuntime(configFlag, create)
+}
+
 func writeDefaultConfig(configFlag string) (runtime, bool, error) {
 	app := crawlkitApp()
 	defaults, err := defaultRuntimeConfig(app)

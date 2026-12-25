@@ -210,6 +210,7 @@ func TestScheduleKeepsAnAgentThatReadsAnotherSource(t *testing.T) {
 	}
 
 	// The same source again is an update, whatever else changes.
+	writeSource(t, filepath.Join(home, "config.toml"), "version = 1\n")
 	if again := scheduleAgent(t, "--config", filepath.Join(home, "config.toml"), "--provider", "claude-code", "--import-path", one, "--interval-minutes", "5"); again.IntervalSeconds != 300 {
 		t.Fatalf("update = %+v", again)
 	}
