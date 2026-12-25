@@ -310,7 +310,7 @@ aicrawl sql "select count(*) from messages"
 aicrawl sql "pragma user_version" --json
 ```
 
-Allowed statement families are `SELECT`, `WITH`, and a small allowlist of safe `PRAGMA` statements. Mutating SQL is rejected before execution, and the database is opened read-only.
+Allowed statement families are `SELECT`, `WITH`, and a small allowlist of safe `PRAGMA` statements. Mutating SQL is rejected before execution, and the database is opened read-only. The `replace()` function is allowed, the `REPLACE` statement is not.
 
 ## `export markdown`
 
