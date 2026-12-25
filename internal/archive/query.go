@@ -171,7 +171,7 @@ func (a *Archive) ConversationsFiltered(ctx context.Context, filter Conversation
 		return nil, err
 	}
 	defer rows.Close()
-	var out []ConversationRow
+	out := []ConversationRow{}
 	for rows.Next() {
 		var row ConversationRow
 		if err := rows.Scan(&row.ID, &row.Provider, &row.RawID, &row.Title, &row.CreatedAt, &row.UpdatedAt, &row.MessageCount); err != nil {
@@ -315,7 +315,7 @@ func (a *Archive) conversationMessages(ctx context.Context, opts MessageOptions)
 		return nil, err
 	}
 	defer rows.Close()
-	var out []MessageRow
+	out := []MessageRow{}
 	for rows.Next() {
 		var row MessageRow
 		var current int
@@ -380,7 +380,7 @@ func (a *Archive) SearchMessages(ctx context.Context, opts SearchOptions) ([]Sea
 		return nil, err
 	}
 	defer rows.Close()
-	var out []SearchHit
+	out := []SearchHit{}
 	for rows.Next() {
 		var hit SearchHit
 		var matchAt string
@@ -449,7 +449,7 @@ func (a *Archive) SearchConversations(ctx context.Context, opts SearchOptions) (
 		return nil, err
 	}
 	defer rows.Close()
-	var out []ConversationSearchHit
+	out := []ConversationSearchHit{}
 	for rows.Next() {
 		var hit ConversationSearchHit
 		var roles string
@@ -467,7 +467,11 @@ func (a *Archive) SearchConversations(ctx context.Context, opts SearchOptions) (
 }
 
 func (a *Archive) Query(ctx context.Context, query string, args ...any) (store.QueryResult, error) {
-	return a.store.Query(ctx, query, args...)
+	result, err := a.store.Query(ctx, query, args...)
+	if result.Rows == nil {
+		result.Rows = [][]any{}
+	}
+	return result, err
 }
 
 func conversationWhere(filter ConversationFilter, lastID string, args *[]any) (string, error) {

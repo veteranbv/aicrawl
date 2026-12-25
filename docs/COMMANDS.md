@@ -33,7 +33,7 @@ Global options:
 ## Global Options
 
 - `--config <path>`: read or write a specific config file. If omitted, `AICRAWL_CONFIG` or platform defaults are used. If a file that you name does not exist, commands that use the archive stop with an error instead of using the default archive. `aicrawl --config <path> init` creates the file.
-- `--json`: request JSON output where the command supports it.
+- `--json`: request JSON output where the command supports it. A list without entries is `[]`.
 - `--help`: print help and exit.
 
 An option with an empty or blank value is an error, for example `--query "$TEXT"` when `TEXT` is not set.

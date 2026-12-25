@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -129,6 +130,36 @@ func TestAnUnknownConversationIsAnError(t *testing.T) {
 	} {
 		if output, err := runCLI(t, append(args, "chatgpt:one")...); err != nil || output == "" {
 			t.Errorf("%q: output %q, error %v", args, output, err)
+		}
+	}
+}
+
+func TestAnEmptyListIsNotNullInJSON(t *testing.T) {
+	importTwoChats(t)
+	for _, tc := range []struct {
+		field string
+		args  []string
+	}{
+		{"", []string{"conversations", "--provider", "codex"}},
+		{"", []string{"search", "nothing"}},
+		{"", []string{"search", "nothing", "--group", "conversations"}},
+		{"rows", []string{"sql", "select 1 where false"}},
+		{"results", []string{"schedule", "launchd", "--local-defaults"}},
+	} {
+		out, err := runCLI(t, append(tc.args, "--json")...)
+		if err != nil {
+			t.Fatalf("%q: %v", tc.args, err)
+		}
+		list := json.RawMessage(out)
+		if tc.field != "" {
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(list, &fields); err != nil {
+				t.Fatalf("%q: %v", tc.args, err)
+			}
+			list = fields[tc.field]
+		}
+		if got := strings.TrimSpace(string(list)); got != "[]" {
+			t.Errorf("%q: %s %s, want []", tc.args, tc.field, got)
 		}
 	}
 }
