@@ -36,6 +36,8 @@ Global options:
 - `--json`: request JSON output where the command supports it.
 - `--help`: print help and exit.
 
+An option with an empty or blank value is an error, for example `--query "$TEXT"` when `TEXT` is not set.
+
 ## `version`
 
 Prints the CLI version.

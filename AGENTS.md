@@ -39,6 +39,7 @@ Keep provider formats and the archive schema in this repo. Export and transcript
 | A newer SQLite `user_version` refuses to open | `TestMigrationUserVersionAndNewerFailFast` |
 | A command waits while another one writes, and commands that start together can create or upgrade the archive | `TestImportWaitsForAnotherImport`, `TestOpenWaitsLongEnoughForALargeImport`, `TestOpenWaitsWhileAnotherCommandCreatesTheArchive`, `TestOpenNewArchiveFromSeveralCommands`, `TestMigrateWhenAnotherCommandUpgradesFirst` |
 | The archive is the configured file, and it and its WAL files are readable by the owner only | `TestOpenUsesTheConfiguredFile`, `TestOpenKeepsTheArchivePrivate` |
+| An option with a blank value is an error, and never does what the command does without it | `TestAnOptionWithoutAValueIsAnError` |
 | `aicrawl sql` rejects writes | `TestValidateReadOnlySQL` |
 | ZIP import rejects `..` and absolute paths | `TestReadJSONSourceRejectsZipTraversal`, `TestReadJSONSourceRejectsAbsoluteZipPaths` |
 | Creating a runtime directory does not chmod an existing parent | `TestEnsurePrivateDirDoesNotChmodExistingParent` |
