@@ -432,12 +432,13 @@ func TestFetchLiveCappedRunsNeverSkipAConversation(t *testing.T) {
 		run := func() LiveResult {
 			f.details, f.requests, f.reverse = 0, 0, rng.Intn(2) == 0
 			result, err := FetchLiveWithCursor(context.Background(), f, LiveOptions{
-				MaxConversations:  limit,
-				PageSize:          3 + rng.Intn(4),
-				CursorAfter:       cursor.At,
-				BackfillNewestAt:  cursor.BackfillNewestAt,
-				BackfillResumeAt:  cursor.BackfillResumeAt,
-				BackfillResumeIDs: cursor.BackfillResumeIDs,
+				MaxConversations:   limit,
+				PageSize:           3 + rng.Intn(4),
+				CursorAfter:        cursor.At,
+				BackfillNewestAt:   cursor.BackfillNewestAt,
+				BackfillResumeAt:   cursor.BackfillResumeAt,
+				BackfillResumeIDs:  cursor.BackfillResumeIDs,
+				BackfillUndatedIDs: cursor.BackfillUndatedIDs,
 			})
 			if failed := f.failAt > 0 && f.requests >= f.failAt; failed != (err != nil || result.Stopped != nil) || err != nil && f.details > 0 {
 				t.Fatalf("seed %d: request %d fails, but %d details came first and the run says %v, %v", seed, f.failAt, f.details, err, result.Stopped)
@@ -521,12 +522,13 @@ func TestFetchLiveCappedRunsWithoutListTimesReachEveryConversation(t *testing.T)
 		cursor := LiveCursor{At: cursorAt}
 		for run, id := range []string{"c1", "c2", "c3"} {
 			result, err := FetchLiveWithCursor(context.Background(), fetcher, LiveOptions{
-				MaxConversations:  1,
-				PageSize:          5,
-				CursorAfter:       cursor.At,
-				BackfillNewestAt:  cursor.BackfillNewestAt,
-				BackfillResumeAt:  cursor.BackfillResumeAt,
-				BackfillResumeIDs: cursor.BackfillResumeIDs,
+				MaxConversations:   1,
+				PageSize:           5,
+				CursorAfter:        cursor.At,
+				BackfillNewestAt:   cursor.BackfillNewestAt,
+				BackfillResumeAt:   cursor.BackfillResumeAt,
+				BackfillResumeIDs:  cursor.BackfillResumeIDs,
+				BackfillUndatedIDs: cursor.BackfillUndatedIDs,
 			})
 			if err != nil {
 				t.Fatalf("run %d: %v", run+1, err)
@@ -566,4 +568,47 @@ func claudeDetail(id, text string) string {
     {"uuid":"message-` + id + `","sender":"assistant","text":"` + text + `"}
   ]
 }`
+}
+
+func boundaryFeed(slot string) fakeFetcher {
+	f := fakeFetcher{
+		"https://claude.ai/api/organizations":                                           []byte(`[{"uuid":"org-1"}]`),
+		"https://claude.ai/api/organizations/org-1/chat_conversations?limit=2&offset=0": []byte(`{"conversations":[{"id":"c1","updated_at":"2026-01-04T00:00:00Z"},` + slot + `]}`),
+		"https://claude.ai/api/organizations/org-1/chat_conversations?limit=2&offset=2": []byte(`{"conversations":[{"id":"c3","updated_at":"2026-01-02T00:00:00Z"},{"id":"c4","updated_at":"2026-01-01T00:00:00Z"}]}`),
+		"https://claude.ai/api/organizations/org-1/chat_conversations?limit=2&offset=4": []byte(`{"conversations":[]}`),
+	}
+	for _, id := range []string{"c1", "c2", "c3", "c4"} {
+		f["https://claude.ai/api/organizations/org-1/chat_conversations/"+id] = []byte(`{"uuid":"` + id + `","chat_messages":[]}`)
+	}
+	return f
+}
+
+func TestUndatedBoundary(t *testing.T) {
+	f := boundaryFeed(`{"id":"c2"}`)
+	var cursor LiveCursor
+	for i, id := range []string{"c1", "c2", "c3", "c4"} {
+		result, err := FetchLiveWithCursor(context.Background(), f, LiveOptions{PageSize: 2, MaxConversations: 1, CursorAfter: cursor.At, BackfillNewestAt: cursor.BackfillNewestAt, BackfillResumeAt: cursor.BackfillResumeAt, BackfillResumeIDs: cursor.BackfillResumeIDs, BackfillUndatedIDs: cursor.BackfillUndatedIDs})
+		if err != nil || result.Stopped != nil || result.FetchedConversations != 1 || !strings.Contains(string(result.Payload), id) {
+			t.Fatalf("run %d wanted %s, got %s, %v, %v", i, id, result.Payload, err, result.Stopped)
+		}
+		cursor = result.Cursor
+		if (cursor.At != "") != (i == 3) {
+			t.Fatalf("run %d cursor %+v", i, cursor)
+		}
+	}
+}
+
+func TestFullPageWithMissingID(t *testing.T) {
+	for _, slot := range []string{"null", "{}"} {
+		f := boundaryFeed(slot)
+		opts := LiveOptions{PageSize: 2, MaxConversations: 5}
+		result, err := FetchLiveWithCursor(context.Background(), f, opts)
+		if err != nil || result.Stopped != nil || result.FetchedConversations != 3 || result.Cursor.At == "" {
+			t.Errorf("%s fetched %d, cursor %+v, %v, %v", slot, result.FetchedConversations, result.Cursor, err, result.Stopped)
+		}
+		inspection, err := InspectLive(context.Background(), f, opts)
+		if err != nil || inspection.CandidateConversations != 3 {
+			t.Errorf("%s inspection %+v, %v", slot, inspection, err)
+		}
+	}
 }

@@ -16,15 +16,16 @@ type Item struct {
 // updated after BackfillResumeAt, up to and including BackfillNewestAt, and of those updated at
 // exactly BackfillResumeAt the ones in BackfillResumeIDs. The next run continues there.
 type Progress struct {
-	CursorAt          string
-	BackfillNewestAt  string
-	BackfillResumeAt  string
-	BackfillResumeIDs []string
+	CursorAt           string
+	BackfillNewestAt   string
+	BackfillResumeAt   string
+	BackfillResumeIDs  []string
+	BackfillUndatedIDs []string
 }
 
 // Started reports whether an earlier run has recorded anything.
 func (p Progress) Started() bool {
-	return p.CursorAt != "" || p.BackfillNewestAt != "" || p.BackfillResumeAt != "" || len(p.BackfillResumeIDs) > 0
+	return p.CursorAt != "" || p.BackfillNewestAt != "" || p.BackfillResumeAt != "" || len(p.BackfillResumeIDs) > 0 || len(p.BackfillUndatedIDs) > 0
 }
 
 // Reached reports whether an item is at or before the cursor, so the rest of the list is too.
@@ -34,6 +35,12 @@ func (p Progress) Reached(item Item) bool {
 
 // Fetched reports whether an earlier run that stopped at its limit fetched this version of an item.
 func (p Progress) Fetched(item Item) bool {
+	if item.UpdatedAt == "" {
+		return slices.Contains(p.BackfillUndatedIDs, item.ID)
+	}
+	if p.BackfillResumeAt == "" {
+		return false
+	}
 	if item.UpdatedAt == p.BackfillResumeAt {
 		return slices.Contains(p.BackfillResumeIDs, item.ID)
 	}
@@ -52,11 +59,27 @@ func (p Progress) Stop(fetched, left []Item) Progress {
 		BackfillNewestAt: max(p.BackfillNewestAt, Newest(fetched)),
 		BackfillResumeAt: Newest(left),
 	}
+	// An undated item says nothing about dated entries on the next page.
+	// With no dated item left in view, stop at the oldest dated fetch.
+	if next.BackfillResumeAt == "" {
+		for _, item := range fetched {
+			if item.UpdatedAt != "" && (next.BackfillResumeAt == "" || item.UpdatedAt < next.BackfillResumeAt) {
+				next.BackfillResumeAt = item.UpdatedAt
+			}
+		}
+		if next.BackfillResumeAt == "" {
+			next.BackfillResumeAt = p.BackfillResumeAt
+		}
+	}
+	next.BackfillUndatedIDs = slices.Clone(p.BackfillUndatedIDs)
 	if next.BackfillResumeAt == p.BackfillResumeAt {
 		next.BackfillResumeIDs = slices.Clone(p.BackfillResumeIDs)
 	}
 	for _, item := range fetched {
-		if item.UpdatedAt == next.BackfillResumeAt {
+		switch item.UpdatedAt {
+		case "":
+			next.BackfillUndatedIDs = append(next.BackfillUndatedIDs, item.ID)
+		case next.BackfillResumeAt:
 			next.BackfillResumeIDs = append(next.BackfillResumeIDs, item.ID)
 		}
 	}

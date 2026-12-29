@@ -84,7 +84,12 @@ func LaunchProfile(ctx context.Context, opts LaunchOptions) (LaunchResult, error
 		"--no-default-browser-check",
 		spec.HomeURL,
 	}
-	cmd := exec.CommandContext(ctx, browserPath, args...)
+	// Only a pending launch belongs to this command. Once ready, the browser
+	// must survive cancellation of the CLI context so the user can log in.
+	if err := ctx.Err(); err != nil {
+		return LaunchResult{}, err
+	}
+	cmd := exec.Command(browserPath, args...)
 	if err := cmd.Start(); err != nil {
 		return LaunchResult{}, fmt.Errorf("launch browser: %w", err)
 	}

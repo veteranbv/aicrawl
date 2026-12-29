@@ -56,6 +56,11 @@ Keep provider formats and the archive schema in this repo. Export and transcript
 | A web page or an unknown list instead of an answer of the provider API fails the sync | `TestFetchLiveFailsOnAnswersThatAreNotFromTheAPI` |
 | A sync that stops with an error archives what it has fetched, and the next run continues there | `TestSyncWebKeepsWhatItFetchedBeforeAnError`, `TestFetchLiveCappedRunsNeverSkipAConversation`, `formal/tla/WebSyncBackfillLifecycle.tla` |
 | Live web sync lists whole pages without skipping an item, keeps `provider_updated_at` cursors monotonic, and commits archive rows + cursor + statuses atomically | `TestFetchLivePaginationReachesItemsPastInaccessibleDetails`, `TestFetchLiveCursorDoesNotRegressOrAdvancePastCap`, `TestImportStreamWithSyncCommitsAtomicallyAndPreservesMonotonicCursor`, `formal/tla/WebSyncCursorLifecycle.tla` |
+| Capped sync resumes across undated items and keeps their IDs separate from dated ties | `TestUndatedBoundary`, `TestMixedBackfillIDs` |
+| A page with missing IDs still consumes all server slots during inspection and sync | `TestFullPageWithMissingID` |
+| Claude ZIP import reads every shard and rolls back on a damaged stream | `TestClaudeZipShards` |
+| Interrupting a pending browser launch kills and reaps the child | `TestSignalDuringLaunch` |
+| A replacement export or web path leaves omitted messages in history only | `TestReplacementPathKeepsOmittedHistory` |
 | A live web sync that stops at `--max-conversations` never marks an unfetched conversation as synced, and later runs fetch the rest | `TestFetchLiveCappedRunsNeverSkipAConversation`, `TestFetchLiveRepeatedPageLeavesTheCursor`, `TestSyncWebCappedRunsReachEveryConversation`, `TestSyncStateKeepsTheBackfillUntilARunFinishes`, `formal/tla/WebSyncBackfillLifecycle.tla` |
 | A web sync shows its warnings in the text output too, for example that it stopped at its limit | `TestSyncWebTextOutputHasTheWarnings` |
 | A ChatGPT app cache sync does not move the web sync cursor | `TestFetchLiveSeededRunLeavesTheCursor`, `TestSyncWebAppCacheRunDoesNotHideOtherConversations` |

@@ -981,6 +981,7 @@ func syncWebLive(ctx context.Context, ar *archive.Archive, rt runtime, provider 
 			BackfillNewestAt:    state.BackfillNewestAt,
 			BackfillResumeAt:    state.BackfillResumeAt,
 			BackfillResumeIDs:   state.BackfillResumeIDs,
+			BackfillUndatedIDs:  state.BackfillUndatedIDs,
 			SeedConversationIDs: chatGPTAppIDs,
 		})
 		err = fetchErr
@@ -994,11 +995,12 @@ func syncWebLive(ctx context.Context, ar *archive.Archive, rt runtime, provider 
 		}
 	case claudeweb.Provider:
 		result, fetchErr := claudeweb.FetchLiveWithCursor(ctx, claudeCDPFetcher{session: cdpSession}, claudeweb.LiveOptions{
-			MaxConversations:  maxConversations,
-			CursorAfter:       state.CursorAt,
-			BackfillNewestAt:  state.BackfillNewestAt,
-			BackfillResumeAt:  state.BackfillResumeAt,
-			BackfillResumeIDs: state.BackfillResumeIDs,
+			MaxConversations:   maxConversations,
+			CursorAfter:        state.CursorAt,
+			BackfillNewestAt:   state.BackfillNewestAt,
+			BackfillResumeAt:   state.BackfillResumeAt,
+			BackfillResumeIDs:  state.BackfillResumeIDs,
+			BackfillUndatedIDs: state.BackfillUndatedIDs,
 		})
 		err = fetchErr
 		payload = result.Payload

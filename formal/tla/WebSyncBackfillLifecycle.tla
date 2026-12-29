@@ -23,27 +23,31 @@ VARIABLES
     cursor,             \* cursor_at
     newest,             \* backfill_newest_at
     resume,             \* backfill_resume_at
+    undated,            \* fixed subset with no list time, stable once created
+    undatedIds,         \* fetched without a time during this backfill
     resumeIds           \* backfill_resume_ids
 
-progress == <<cursor, newest, resume, resumeIds>>
-vars == <<updated, stored, running, listed, cursor, newest, resume, resumeIds>>
+progress == <<cursor, newest, resume, resumeIds, undated, undatedIds>>
+vars == <<updated, stored, running, listed, cursor, newest, resume, resumeIds, undated, undatedIds>>
 
 Max(a, b) == IF a > b THEN a ELSE b
 MaxOf(S) == IF S = {} THEN 0 ELSE CHOOSE x \in S : \A y \in S : y <= x
 Nothing == [c \in Conversations |-> 0]
 Now == MaxOf({updated[c] : c \in Conversations})
 
-Reached(at) == at <= cursor
-Fetched(c, at) == IF at = resume THEN c \in resumeIds ELSE at > resume /\ at <= newest
+Reached(c, at) == c \notin undated /\ at <= cursor
+Fetched(c, at) ==
+    IF c \in undated THEN c \in undatedIds
+    ELSE resume > 0 /\ (IF at = resume THEN c \in resumeIds ELSE at > resume /\ at <= newest)
 
 \* What the running sync still has to fetch, and the ways to take some of the newest of those
 \* and leave the rest. The list may show conversations with the same time in any order.
-Wanted == {c \in Conversations : listed[c] > 0 /\ ~Reached(listed[c]) /\ ~Fetched(c, listed[c])}
+Wanted == {c \in Conversations : listed[c] > 0 /\ ~Reached(c, listed[c]) /\ ~Fetched(c, listed[c])}
 Batches == {B \in SUBSET Wanted :
     /\ Cardinality(B) \in 1..Limit
     /\ B /= Wanted
-    /\ \A c \in B, d \in Wanted \ B : listed[c] >= listed[d]}
-NewestIn(S) == MaxOf({listed[c] : c \in S})
+    /\ \A c \in B, d \in Wanted \ B : c \in undated \/ d \in undated \/ listed[c] >= listed[d]}
+NewestIn(S) == MaxOf({listed[c] : c \in S \ undated})
 OldestIn(S) == CHOOSE x \in {listed[c] : c \in S} : \A c \in S : x <= listed[c]
 
 TypeOK ==
@@ -54,6 +58,8 @@ TypeOK ==
     /\ cursor \in 0..MaxTime
     /\ newest \in 0..MaxTime
     /\ resume \in 0..MaxTime
+    /\ undated \in SUBSET Conversations
+    /\ undatedIds \in SUBSET undated
     /\ resumeIds \in SUBSET Conversations
 
 Init ==
@@ -65,16 +71,19 @@ Init ==
     /\ newest = 0
     /\ resume = 0
     /\ resumeIds = {}
+    /\ undated \in SUBSET Conversations
+    /\ undatedIds = {}
 
 \* Conversations are started or changed, also while a sync runs. Those changed
 \* together share one update time.
 ConversationChanges ==
     /\ Now < MaxTime
     /\ \E S \in (SUBSET Conversations) \ {{}} :
-        updated' = [c \in Conversations |-> IF c \in S THEN Now + 1 ELSE updated[c]]
+        /\ \A c \in S \cap undated : updated[c] = 0
+        /\ updated' = [c \in Conversations |-> IF c \in S THEN Now + 1 ELSE updated[c]]
     /\ UNCHANGED <<stored, running, listed, progress>>
 
-StartListSync == \* internal/sync/chatgptweb/live.go:168
+StartListSync == \* internal/sync/chatgptweb/live.go:178
     /\ ~running
     /\ Now > 0
     /\ running' = TRUE
@@ -86,9 +95,9 @@ Commit(batch) ==
     /\ stored' = [c \in Conversations |-> IF c \in batch THEN Max(stored[c], listed[c]) ELSE stored[c]]
     /\ running' = FALSE
     /\ listed' = Nothing
-    /\ UNCHANGED updated
+    /\ UNCHANGED <<updated, undated>>
 
-FinishListSync == \* internal/sync/websync/progress.go:44
+FinishListSync == \* internal/sync/websync/progress.go:51
     /\ running
     /\ Cardinality(Wanted) <= Limit
     /\ Commit(Wanted)
@@ -96,30 +105,35 @@ FinishListSync == \* internal/sync/websync/progress.go:44
     /\ newest' = 0
     /\ resume' = 0
     /\ resumeIds' = {}
+    /\ undatedIds' = {}
 
 \* A run stops at its limit, or earlier when the provider or the page fails. It archives what it
 \* has. The next run continues at the newest conversation that is left or, if a later page of the
 \* list failed, at the last one that was listed.
-StopEarly == \* internal/sync/websync/progress.go:49
+StopEarly == \* internal/sync/websync/progress.go:56
     /\ running
     /\ \E batch \in Batches :
         /\ Commit(batch)
         /\ newest' = Max(newest, NewestIn(batch))
-        /\ resume' \in {NewestIn(Wanted \ batch), OldestIn(batch)}
-        /\ resumeIds' = {c \in batch : listed[c] = resume'}
+        /\ LET dated == batch \ undated
+               fallback == IF dated = {} THEN resume ELSE OldestIn(dated)
+               left == NewestIn(Wanted \ batch)
+           IN resume' \in {IF left = 0 THEN fallback ELSE left, fallback}
+        /\ undatedIds' = undatedIds \cup (batch \cap undated)
+        /\ resumeIds' = {c \in batch \ undated : listed[c] = resume'}
                          \union (IF resume' = resume THEN resumeIds ELSE {})
     /\ UNCHANGED cursor
 
 \* A run that fails before it has fetched anything commits nothing. An answer that is not from the
 \* provider's API, such as a bot check page or a list in another shape, is a failure.
-ListSyncFails == \* internal/sync/claudeweb/live.go:241
+ListSyncFails == \* internal/sync/claudeweb/live.go:244
     /\ running
     /\ running' = FALSE
     /\ listed' = Nothing
     /\ UNCHANGED <<updated, stored, progress>>
 
 \* IDs from the ChatGPT app cache say nothing about the rest of the list.
-SyncFromAppCache == \* internal/sync/chatgptweb/live.go:265
+SyncFromAppCache == \* internal/sync/chatgptweb/live.go:269
     /\ ~running
     /\ \E c \in Conversations :
         /\ updated[c] > stored[c]
@@ -145,11 +159,11 @@ Spec ==
 \* Safety invariant
 NothingCoveredIsUnfetched ==
     \A c \in Conversations :
-        (updated[c] > 0 /\ (Reached(updated[c]) \/ Fetched(c, updated[c]))) => stored[c] >= updated[c]
+        (updated[c] > 0 /\ (Reached(c, updated[c]) \/ Fetched(c, updated[c]))) => stored[c] >= updated[c]
 
-\* A run that reaches the end leaves nothing it listed to fetch again.
+\* A completed run stores undated entries and covers all dated entries.
 FinishedRunCoversTheList ==
-    [][FinishListSync => \A c \in Conversations : listed[c] <= cursor']_vars
+    [][FinishListSync => \A c \in Conversations : IF c \in undated THEN listed[c] <= stored'[c] ELSE listed[c] <= cursor']_vars
 
 \* Liveness: once changes stop, repeated runs fetch everything.
 EverythingIsFetchedInTheEnd == <>[](stored = updated)

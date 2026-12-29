@@ -106,9 +106,18 @@ func (a *Archive) SyncState(ctx context.Context, sourceKind string) (SyncState, 
 	state.BackfillNewestAt = backfillNewestAt.String
 	state.BackfillResumeAt = backfillResumeAt.String
 	if backfillResumeIDs.String != "" {
-		if err := json.Unmarshal([]byte(backfillResumeIDs.String), &state.BackfillResumeIDs); err != nil {
+		var ids backfillIDs
+		var target any = &ids
+		if strings.HasPrefix(backfillResumeIDs.String, "[") {
+			target = &ids.Dated
+			if state.BackfillResumeAt == "" {
+				target = &ids.Undated
+			}
+		}
+		if err := json.Unmarshal([]byte(backfillResumeIDs.String), target); err != nil {
 			return SyncState{}, false, fmt.Errorf("decode backfill_resume_ids: %w", err)
 		}
+		state.BackfillResumeIDs, state.BackfillUndatedIDs = ids.Dated, ids.Undated
 	}
 	return state, true, nil
 }

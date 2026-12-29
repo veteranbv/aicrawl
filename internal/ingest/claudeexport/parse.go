@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path/filepath"
+
 	"strings"
 	"time"
 
@@ -19,7 +19,6 @@ import (
 )
 
 var ErrNotClaude = errors.New("not a claude export")
-var errStopSourceWalk = errors.New("stop claude source walk")
 
 func ParseFile(path string) (archive.ParsedSource, error) {
 	var parsed archive.ParsedSource
@@ -54,32 +53,24 @@ func streamFileWithSourceKind(path, sourceKind string, emit archive.Conversation
 		return archive.ParsedSource{}, fmt.Errorf("claude stream callback is required")
 	}
 	var parsed archive.ParsedSource
-	var notClaude bool
-	err := security.WalkJSONSources(path, func(name string, r io.Reader) error {
+	err := security.WalkJSONSources(path, func(_ string, r io.Reader) error {
 		next, err := parseReaderWithSourceKind(r, sourceKind, emit)
-		if err == nil {
-			parsed = next
-			return errStopSourceWalk
-		}
 		if errors.Is(err, ErrNotClaude) {
-			notClaude = true
 			return nil
 		}
-		if filepath.Base(name) == "conversations.json" {
+		if err != nil {
 			return err
 		}
+		parsed = next
 		return nil
 	})
-	if errors.Is(err, errStopSourceWalk) {
-		return parsed, nil
-	}
 	if err != nil {
 		return archive.ParsedSource{}, err
 	}
-	if notClaude {
+	if parsed.Provider == "" {
 		return archive.ParsedSource{}, ErrNotClaude
 	}
-	return archive.ParsedSource{}, ErrNotClaude
+	return parsed, nil
 }
 
 func parseData(data []byte) (archive.ParsedSource, error) {
