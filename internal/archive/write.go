@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -266,10 +267,21 @@ func (a *Archive) UpdateSyncCursor(ctx context.Context, sourceKind string, curso
 	})
 }
 
+// Keep the original JSON array for dated-only runs. Mixed lists need
+// separate IDs because the dated boundary can move past an undated item.
+type backfillIDs struct {
+	Dated   []string `json:"dated"`
+	Undated []string `json:"undated"`
+}
+
 func updateSyncCursorTx(ctx context.Context, tx *sql.Tx, sourceKind string, cursor SyncCursor, checkedAt string) error {
 	resumeIDs := ""
-	if len(cursor.BackfillResumeIDs) > 0 {
-		data, err := json.Marshal(cursor.BackfillResumeIDs)
+	if len(cursor.BackfillResumeIDs)+len(cursor.BackfillUndatedIDs) > 0 {
+		var ids any = cursor.BackfillResumeIDs
+		if len(cursor.BackfillUndatedIDs) > 0 {
+			ids = backfillIDs{cursor.BackfillResumeIDs, cursor.BackfillUndatedIDs}
+		}
+		data, err := json.Marshal(ids)
 		if err != nil {
 			return fmt.Errorf("encode backfill_resume_ids: %w", err)
 		}
@@ -512,6 +524,16 @@ func upsertConversation(ctx context.Context, tx *sql.Tx, sourceKind, importID, n
 	}
 	if err := upsertConversationSyncStatus(ctx, tx, sourceKind, conversation.Provider, conversation.RawID, conversation.ID, "seen", 0, importID, now); err != nil {
 		return err
+	}
+	// Reset the old path before applying a known replacement, even if two
+	// revisions occur in the same import. Omitted messages remain in history.
+	// Local session logs can be partial copies of a resumed session.
+	snapshot := sourceKind == "chatgpt_export" || sourceKind == "chatgpt_web" || sourceKind == "claude_export" || sourceKind == "claude_web"
+	if !older && snapshot && slices.ContainsFunc(conversation.Messages, func(m Message) bool { return m.IsCurrentPath }) {
+		if _, err := tx.ExecContext(ctx, `update messages set is_current_path = 0, is_path_known = 1
+			where conversation_id = ? and (is_current_path = 1 or is_path_known = 0)`, conversation.ID); err != nil {
+			return fmt.Errorf("reset current message path: %w", err)
+		}
 	}
 	for _, message := range conversation.Messages {
 		if err := upsertMessage(ctx, tx, importID, now, conversation.ID, message, older); err != nil {

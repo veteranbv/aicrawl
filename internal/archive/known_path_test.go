@@ -86,3 +86,18 @@ func TestACopyThatKnowsItsPathLeavesTheOtherMessagesOnTheirs(t *testing.T) {
 		t.Fatalf("current path = %+v, want message b", rows)
 	}
 }
+
+func TestReplacementPathKeepsOmittedHistory(t *testing.T) {
+	ctx := context.Background()
+	ar := importCopies(t, chatCopy("first", earlier, true, "m1", "deleted"), chatCopy("second", later, true, "m1", "m3"))
+	rows, err := ar.Messages(ctx, "chatgpt:chat", "current")
+	if err != nil || len(rows) != 2 || rows[1].RawID != "m3" {
+		t.Fatalf("current rows %+v, %v", rows, err)
+	}
+	for mode, want := range map[string]int{"": 0, "all": 1} {
+		hits, err := ar.SearchMessages(ctx, archive.SearchOptions{Query: "deleted", PathMode: mode})
+		if err != nil || len(hits) != want {
+			t.Errorf("path %q got %d hits, want %d, %v", mode, len(hits), want, err)
+		}
+	}
+}

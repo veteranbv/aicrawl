@@ -1,4 +1,5 @@
 ---- MODULE BrowserLaunchCDPLifecycle ----
+\* @covers: cmd/aicrawl/main.go
 \* @covers: internal/app/app.go
 \* @covers: internal/sync/browser/launch.go
 \* @covers: internal/sync/browser/session.go
@@ -91,7 +92,7 @@ ProbeReuseLive == \* internal/sync/browser/launch.go:55
 
 \* No live endpoint found (absent or stale DevToolsActivePort): create profile dir,
 \* remove stale port file, start browser child, and launch cmd.Wait reaper goroutine.
-SpawnBrowser == \* internal/sync/browser/launch.go:72
+SpawnBrowser == \* internal/sync/browser/launch.go:93
     /\ syncPhase = "probe_existing"
     /\ portFile \in {"none", "stale"}
     /\ profileState' = "present"
@@ -102,7 +103,7 @@ SpawnBrowser == \* internal/sync/browser/launch.go:72
                    targetOrigin, requestOrigin, cdpConn, fetchedCount, archiveWritten>>
 
 \* Child browser initializes DevToolsActivePort and responds 200 to /json/version.
-BrowserBecomesReady == \* internal/sync/browser/launch.go:220
+BrowserBecomesReady == \* internal/sync/browser/launch.go:213
     /\ syncPhase = "polling"
     /\ browserProc = "starting"
     /\ portFile' = "live"
@@ -111,7 +112,7 @@ BrowserBecomesReady == \* internal/sync/browser/launch.go:220
                    syncPhase, targetOrigin, requestOrigin, cdpConn, fetchedCount, archiveWritten>>
 
 \* Child browser crashes before exposing CDP; cmd.Wait goroutine reaps it and sends on exited.
-BrowserCrashesAndReaps == \* internal/sync/browser/launch.go:92
+BrowserCrashesAndReaps == \* internal/sync/browser/launch.go:98
     /\ syncPhase = "polling"
     /\ browserProc = "starting"
     /\ browserProc' = "reaped"
@@ -120,7 +121,7 @@ BrowserCrashesAndReaps == \* internal/sync/browser/launch.go:92
                    syncPhase, targetOrigin, requestOrigin, cdpConn, fetchedCount, archiveWritten>>
 
 \* waitForLaunchEndpoint probes the live endpoint and returns ready.
-PollReadySuccess == \* internal/sync/browser/launch.go:230
+PollReadySuccess == \* internal/sync/browser/launch.go:235
     /\ syncPhase = "polling"
     /\ browserProc = "ready"
     /\ portFile = "live"
@@ -129,7 +130,7 @@ PollReadySuccess == \* internal/sync/browser/launch.go:230
                    firstRun, reusedExisting, targetOrigin, requestOrigin, cdpConn, fetchedCount, archiveWritten>>
 
 \* waitForLaunchEndpoint receives <-exited and returns alreadyExited=TRUE; LaunchProfile skips Kill().
-PollDetectsEarlyExit == \* internal/sync/browser/launch.go:199
+PollDetectsEarlyExit == \* internal/sync/browser/launch.go:204
     /\ syncPhase = "polling"
     /\ exitNotified = TRUE
     /\ browserProc = "reaped"
@@ -140,9 +141,9 @@ PollDetectsEarlyExit == \* internal/sync/browser/launch.go:199
 \* waitForLaunchEndpoint times out or ctx cancels, possibly just after the child exited:
 \* LaunchProfile takes a pending exit first, and only without one kills the process and
 \* waits on <-exited so it is reaped cleanly.
-PollTimeoutKillsAndReaps == \* internal/sync/browser/launch.go:101
+ReapPending == \* internal/sync/browser/launch.go:106
     /\ syncPhase = "polling"
-    /\ browserProc \in {"starting", "reaped"}
+    /\ browserProc \in {"starting", "ready", "reaped"}
     /\ LET kills == ~exitNotified
        IN killAfterReap' = (kills /\ browserProc = "reaped")
     /\ browserProc' = "reaped"
@@ -150,6 +151,14 @@ PollTimeoutKillsAndReaps == \* internal/sync/browser/launch.go:101
     /\ syncPhase' = "failed"
     /\ UNCHANGED <<profileState, portFile, firstRun, reusedExisting,
                    targetOrigin, requestOrigin, cdpConn, fetchedCount, archiveWritten>>
+
+PollTimeoutKillsAndReaps == \* internal/sync/browser/launch.go:238
+    /\ browserProc /= "ready"
+    /\ ReapPending
+
+\* SIGINT or SIGTERM cancels the poll even if the port just opened.
+SignalDuringLaunch == \* cmd/aicrawl/main.go:13
+    ReapPending
 
 \* First run returns login_required report so the user can log in, without opening CDP or writing archive.
 FirstRunLoginReturn == \* internal/app/app.go:778
@@ -224,6 +233,7 @@ Next ==
     \/ PollReadySuccess
     \/ PollDetectsEarlyExit
     \/ PollTimeoutKillsAndReaps
+    \/ SignalDuringLaunch
     \/ FirstRunLoginReturn
     \/ CDPAttachExistingAllowed
     \/ CDPOpenTargetAllowed

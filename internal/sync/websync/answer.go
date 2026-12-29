@@ -12,6 +12,12 @@ func IsWebPage(body []byte) bool {
 	return bytes.HasPrefix(bytes.TrimSpace(body), []byte("<"))
 }
 
+// Page counts every server slot, including entries without a usable ID.
+type Page struct {
+	Items []Item
+	Slots int
+}
+
 // CheckList returns an error if an answer has no list, which is nil here, or if no entry of the
 // list has an ID. That is not the same as an empty list: the provider has changed its answers.
 func CheckList(list []json.RawMessage, withID int) error {

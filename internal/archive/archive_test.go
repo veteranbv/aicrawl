@@ -1479,3 +1479,20 @@ func assertMode(t *testing.T, path string, want os.FileMode) {
 		t.Fatalf("%s mode = %o, want %o", path, got, want)
 	}
 }
+
+func TestMixedBackfillIDs(t *testing.T) {
+	ctx := t.Context()
+	ar, err := archive.Open(ctx, filepath.Join(t.TempDir(), "archive.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ar.Close() }()
+	cursor := archive.SyncCursor{Kind: "provider_updated_at", BackfillResumeAt: "2026-01-01T00:00:00Z", BackfillResumeIDs: []string{"dated"}, BackfillUndatedIDs: []string{"undated"}}
+	if err := ar.UpdateSyncCursor(ctx, "chatgpt_web", cursor); err != nil {
+		t.Fatal(err)
+	}
+	state, ok, err := ar.SyncState(ctx, "chatgpt_web")
+	if err != nil || !ok || !slices.Equal(state.BackfillResumeIDs, cursor.BackfillResumeIDs) || !slices.Equal(state.BackfillUndatedIDs, cursor.BackfillUndatedIDs) {
+		t.Fatalf("mixed backfill %+v, %v", state, err)
+	}
+}

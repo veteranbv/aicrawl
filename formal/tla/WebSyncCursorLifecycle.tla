@@ -1,4 +1,5 @@
 ---- MODULE WebSyncCursorLifecycle ----
+\* @covers: internal/sync/websync/answer.go
 \* @covers: internal/app/app.go
 \* @covers: internal/archive/write.go
 \* @covers: internal/sync/chatgptweb/live.go
@@ -133,18 +134,20 @@ StartCapturedSourceImport == \* internal/app/app.go:929
     /\ runsLeft' = runsLeft - 1
     /\ UNCHANGED <<dbCursorKind, dbCursorAt, highWatermark, dbSyncEpoch, dbStatusEpoch>>
 
+\* Missing IDs use server slots. A nonempty page without any IDs fails validation.
 \* Process one whole list page. Details are fetched until MaxConversations, or until an
 \* error after at least one of them; an item past that is left for the next run and never
 \* read for its timestamp, so an unfetched item cannot move the cursor.
-FetchListPage == \* internal/sync/chatgptweb/live.go:174
+FetchListPage == \* internal/sync/chatgptweb/live.go:178
     /\ phase = "paginating"
     /\ ~capped
     /\ offset < FeedLen
     /\ LET pageAvail == Min(PageSize, FeedLen - offset)
-       IN \E okCount \in 0..Min(pageAvail, MaxConversations - fetched) :
-          \E inaccCount \in 0..(pageAvail - okCount) :
+       IN \E valid \in 1..pageAvail :
+          \E okCount \in 0..Min(valid, MaxConversations - fetched) :
+          \E inaccCount \in 0..(valid - okCount) :
           \E ts \in 0..2 :
-            LET left == pageAvail - okCount - inaccCount
+            LET left == valid - okCount - inaccCount
             IN /\ left > 0 => fetched + okCount > 0
                /\ skippedInacc + inaccCount <= FeedLen
                /\ fetched' = fetched + okCount
@@ -158,7 +161,7 @@ FetchListPage == \* internal/sync/chatgptweb/live.go:174
                               highWatermark, dbSyncEpoch, dbStatusEpoch, runsLeft>>
 
 \* Stop pagination because an item timestamp is <= cursorAfter (older or equal).
-StopAtCursorWatermark == \* internal/sync/claudeweb/live.go:209
+StopAtCursorWatermark == \* internal/sync/claudeweb/live.go:206
     /\ phase = "paginating"
     /\ cursorAfter > 0
     /\ fetched = 0
@@ -172,7 +175,7 @@ StopAtCursorWatermark == \* internal/sync/claudeweb/live.go:209
 
 \* Complete seeded detail fetch (or all inaccessible). The IDs come from the app
 \* cache, not from the list, so their timestamps never reach the cursor.
-FinishSeededFetch == \* internal/sync/chatgptweb/live.go:265
+FinishSeededFetch == \* internal/sync/chatgptweb/live.go:269
     /\ phase = "seeded_fetch"
     /\ \E okCount \in 0..1 :
         /\ fetched' = okCount
@@ -183,7 +186,7 @@ FinishSeededFetch == \* internal/sync/chatgptweb/live.go:265
 
 \* A paginated sync fetched >= 1 conversation and stopped at its limit, at the end
 \* of the list, or at the cursor.
-FinishPaginatedFetch == \* internal/app/app.go:1028
+FinishPaginatedFetch == \* internal/app/app.go:1030
     /\ phase = "paginating"
     /\ fetched > 0
     /\ (capped \/ offset = FeedLen \/ cursorAfter > 0)
@@ -193,7 +196,7 @@ FinishPaginatedFetch == \* internal/app/app.go:1028
                    highWatermark, dbSyncEpoch, dbStatusEpoch, runsLeft>>
 
 \* All paginated items were inaccessible (403/404/410) or filtered -> enter no_changes.
-EnterNoChanges == \* internal/sync/chatgptweb/live.go:253
+EnterNoChanges == \* internal/sync/chatgptweb/live.go:257
     /\ phase = "paginating"
     /\ fetched = 0
     /\ (cursorAfter > 0 \/ skippedInacc > 0)
@@ -206,7 +209,7 @@ EnterNoChanges == \* internal/sync/chatgptweb/live.go:253
 \* Atomic single-transaction commit of conversations, monotonic provider_updated_at
 \* cursor, and inaccessible statuses.
 \* A run that stopped at its limit or at an error stores where to resume and keeps the cursor.
-CommitLiveSyncAtomic == \* internal/archive/write.go:130
+CommitLiveSyncAtomic == \* internal/archive/write.go:148
     /\ phase = "fetched_batch"
     /\ LET nextKind ==
                IF capped \/ maxObservedAt > 0 THEN "provider_updated_at"
@@ -227,7 +230,7 @@ CommitLiveSyncAtomic == \* internal/archive/write.go:130
 
 \* Handled transaction rollback (parse error, invalid status, or SQLite error):
 \* database stays completely unchanged.
-RollbackLiveSyncAtomic == \* internal/archive/write.go:137
+RollbackLiveSyncAtomic == \* internal/archive/write.go:192
     /\ phase = "fetched_batch"
     /\ phase' = "aborted"
     /\ UNCHANGED <<offset, nextExpectedOffset, fetched, skippedInacc, capped, maxObservedAt,
@@ -235,7 +238,7 @@ RollbackLiveSyncAtomic == \* internal/archive/write.go:137
                    highWatermark, dbSyncEpoch, dbStatusEpoch, runsLeft>>
 
 \* Atomic single-transaction commit of no-change check (inaccessible statuses + monotonic cursor).
-CommitNoChangesAtomic == \* internal/archive/write.go:238
+CommitNoChangesAtomic == \* internal/archive/write.go:239
     /\ phase = "no_changes"
     /\ LET nextKind ==
                IF maxObservedAt > 0 THEN "provider_updated_at"
@@ -254,7 +257,7 @@ CommitNoChangesAtomic == \* internal/archive/write.go:238
                    maxProcessedTs, cursorAfter, runsLeft>>
 
 \* Captured --source import preserves an existing provider_updated_at cursor rather than clobbering it.
-CommitCapturedSourceAtomic == \* internal/archive/write.go:359
+CommitCapturedSourceAtomic == \* internal/archive/write.go:371
     /\ phase = "source_import"
     /\ dbCursorKind' = IF dbCursorKind = "provider_updated_at" THEN "provider_updated_at" ELSE "source_hash"
     /\ dbCursorAt' = IF dbCursorKind = "provider_updated_at" THEN dbCursorAt ELSE 0
